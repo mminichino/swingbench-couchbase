@@ -1,0 +1,321 @@
+import org.gradle.api.tasks.Internal
+import org.gradle.api.tasks.application.CreateStartScripts
+import org.gradle.api.tasks.options.Option
+
+plugins {
+    id 'java'
+    id 'application'
+    id 'distribution'
+    id 'org.jreleaser' version '1.27.0'
+}
+
+group = 'com.codelry.util.database'
+version = '0.1.0'
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    implementation 'com.couchbase.client:java-client:3.13.0'
+    implementation 'com.fasterxml.jackson.core:jackson-databind:2.18.3'
+    implementation 'com.fasterxml.jackson.dataformat:jackson-dataformat-yaml:2.18.3'
+    implementation 'com.fasterxml.jackson.datatype:jackson-datatype-jsr310:2.18.3'
+    implementation 'org.slf4j:slf4j-simple:2.0.17'
+    implementation 'info.picocli:picocli:4.7.6'
+
+    testImplementation platform('org.junit:junit-bom:6.0.0')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+def swingbenchApps = [
+        'charbench'  : 'com.codelry.util.database.swingbench.cli.CharBench',
+        'coordinator': 'com.codelry.util.database.swingbench.cli.Coordinator',
+        'oewizard'   : 'com.codelry.util.database.swingbench.cli.OeWizard',
+        'tpccwizard' : 'com.codelry.util.database.swingbench.cli.TpccWizard',
+        'shwizard'   : 'com.codelry.util.database.swingbench.cli.ShWizard',
+        'tpcdswizard': 'com.codelry.util.database.swingbench.cli.TpcdsWizard',
+        'tpchwizard' : 'com.codelry.util.database.swingbench.cli.TpchWizard',
+        'sbutil'     : 'com.codelry.util.database.swingbench.cli.SbUtil',
+]
+
+application {
+    applicationName = 'charbench'
+    mainClass = swingbenchApps['charbench']
+    applicationDistribution.from('configs') {
+        into 'configs'
+    }
+    applicationDistribution.from('LICENSE.txt') {
+        into '.'
+    }
+    applicationDistribution.from('README.md') {
+        into '.'
+    }
+}
+
+// Keep start-script names as CLI tools; archive as project name for JReleaser.
+distributions.main.distributionBaseName = project.name
+
+tasks.register('updateAppVersionProperties') {
+    def appPropertiesFile = file('src/main/resources/project.properties')
+    def ver = project.version.toString()
+    doLast {
+        def properties = new Properties()
+        if (appPropertiesFile.exists()) {
+            appPropertiesFile.withInputStream { properties.load(it) }
+        }
+        properties.setProperty('version', ver)
+        appPropertiesFile.withWriter { properties.store(it, null) }
+    }
+}
+
+tasks.register('updateReadmeAppVersion') {
+    def readmeFile = file('README.md')
+    def ver = project.version.toString()
+    doLast {
+        def text = readmeFile.getText('UTF-8')
+        text = text.replaceFirst(/(?m)^# Couchbase Swingbench Port \d+\.\d+\.\d+/, "# Couchbase Swingbench Port ${ver}")
+        text = text.replaceAll(
+                /releases\/download\/v\d+\.\d+\.\d+\/swingbench-couchbase-\d+\.\d+\.\d+\.zip/,
+                "releases/download/v${ver}/swingbench-couchbase-${ver}.zip"
+        )
+        readmeFile.write(text, 'UTF-8')
+    }
+}
+
+processResources.dependsOn updateAppVersionProperties, updateReadmeAppVersion
+
+tasks.named('startScripts', CreateStartScripts).configure {
+    applicationName = 'charbench'
+    mainClass = swingbenchApps['charbench']
+}
+
+// Do not reuse build/scripts — that is the application plugin startScripts output.
+def extraScriptsDir = layout.buildDirectory.dir('extra-scripts')
+def extraStartScriptTasks = []
+swingbenchApps.findAll { name, _ -> name != 'charbench' }.each { name, main ->
+    extraStartScriptTasks << tasks.register("${name}StartScripts", CreateStartScripts) {
+        group = 'distribution'
+        description = "Creates OS-specific start scripts for ${name}"
+        applicationName = name
+        mainClass = main
+        outputDir = extraScriptsDir.get().asFile
+        classpath = tasks.named('startScripts', CreateStartScripts).get().classpath
+        defaultJvmOpts = application.applicationDefaultJvmArgs
+    }
+}
+
+application.applicationDistribution.into('bin') {
+    from(extraScriptsDir)
+    filePermissions {
+        unix('rwxr-xr-x')
+    }
+}
+
+tasks.named('distZip').configure { dependsOn extraStartScriptTasks }
+tasks.named('distTar').configure { dependsOn extraStartScriptTasks }
+tasks.named('installDist').configure { dependsOn extraStartScriptTasks }
+
+tasks.named('distTar') {
+    compression = Compression.GZIP
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
+}
+
+/**
+ * Console-streaming JavaExec with direct Gradle options.
+ *
+ * Examples:
+ *   ./gradlew charbench --args="-c configs/soe-client.yaml -cs couchbase://localhost -u Administrator -p password -uc 8 -rt 0:1:0"
+ *   ./gradlew charbench --config=configs/soe-client.yaml --cs=couchbase://localhost --user=Administrator --password=password --uc=8 --rt=0:1:0
+ *   ./bin/charbench -c configs/soe-client.yaml -cs couchbase://localhost -u Administrator -p password -uc 8 -rt 0:1:0
+ *
+ * Note: Gradle reserves {@code -p} for --project-dir; use {@code --password} or {@code --args}/bin wrappers for {@code -p}.
+ */
+abstract class SwingbenchJavaExec extends JavaExec {
+    // package-visible so doFirst closure can read it under Groovy
+    @Internal
+    final List<String> optionArgs = new ArrayList<>()
+
+    SwingbenchJavaExec() {
+        group = 'swingbench'
+        standardInput = System.in
+        standardOutput = System.out
+        errorOutput = System.err
+        systemProperty 'org.slf4j.simpleLogger.defaultLogLevel', 'warn'
+
+        doFirst {
+            List<String> merged = new ArrayList<>()
+            if (args != null) {
+                merged.addAll(args)
+            }
+            merged.addAll(optionArgs)
+            setArgs(merged)
+            List<String> safe = new ArrayList<>()
+            for (int i = 0; i < merged.size(); i++) {
+                String a = merged.get(i)
+                if ((a == '-p' || a == '--password') && i + 1 < merged.size()) {
+                    safe.add(a)
+                    safe.add('<redacted>')
+                    i++
+                } else if (a.startsWith('--password=') || a.startsWith('-p=')) {
+                    safe.add(a.substring(0, a.indexOf('=') + 1) + '<redacted>')
+                } else {
+                    safe.add(a)
+                }
+            }
+            logger.lifecycle("Executing {} {}", mainClass.getOrNull() ?: main, safe.join(' '))
+        }
+    }
+
+    void addOpt(String flag, String value) {
+        if (value != null && !value.isBlank()) {
+            optionArgs.add(flag)
+            optionArgs.add(value)
+        }
+    }
+
+    void addFlag(String flag) {
+        optionArgs.add(flag)
+    }
+
+    @Option(option = 'args', description = 'Arguments passed to the main class (quoted string)')
+    @Override
+    JavaExec setArgsString(String value) {
+        if (value != null && !value.isBlank()) {
+            setArgs(value.tokenize())
+        }
+        return this
+    }
+
+    @Option(option = 'cs', description = 'Couchbase connection string')
+    void setCs(String v) { addOpt('-cs', v) }
+
+    @Option(option = 'user', description = 'Username')
+    void setUser(String v) { addOpt('-u', v) }
+
+    @Option(option = 'password', description = 'Password')
+    void setPassword(String v) { addOpt('-p', v) }
+
+    @Option(option = 'bucket', description = 'Bucket name')
+    void setBucket(String v) { addOpt('-b', v) }
+
+    @Option(option = 'config', description = 'YAML config path')
+    void setConfig(String v) { addOpt('-c', v) }
+
+    @Option(option = 'uc', description = 'Concurrent users')
+    void setUc(String v) { addOpt('-uc', v) }
+
+    @Option(option = 'rt', description = 'Run time H:M:S')
+    void setRt(String v) { addOpt('-rt', v) }
+
+    @Option(option = 'mt', description = 'Max transactions')
+    void setMt(String v) { addOpt('-mt', v) }
+
+    @Option(option = 'results', description = 'Results JSON file')
+    void setResults(String v) { addOpt('-r', v) }
+
+    @Option(option = 'scale', description = 'Wizard scale factor')
+    void setScale(String v) { addOpt('-scale', v) }
+
+    @Option(option = 'threads', description = 'Wizard threads')
+    void setThreads(String v) { addOpt('-tc', v) }
+
+    @Option(option = 'warehouses', description = 'TPC-C warehouses')
+    void setWarehouses(String v) { addOpt('-w', v) }
+
+    @Option(option = 'workload', description = 'sbutil workload')
+    void setWorkload(String v) { addOpt('--workload', v) }
+
+    @Option(option = 'scope', description = 'Scope name')
+    void setScope(String v) { addOpt('--scope', v) }
+
+    @Option(option = 'create-bucket', description = 'Create bucket if missing')
+    void setCreateBucket(boolean v) { if (v) addFlag('--create-bucket') }
+
+    @Option(option = 'full-catalog', description = 'TPC-C full catalog')
+    void setFullCatalog(boolean v) { if (v) addFlag('--full-catalog') }
+
+    @Option(option = 'rebuild-indexes', description = 'Rebuild indexes')
+    void setRebuildIndexes(boolean v) { if (v) addFlag('--rebuild-indexes') }
+
+    @Option(option = 'workers', description = 'Coordinator workers')
+    void setWorkers(String v) { addOpt('--workers', v) }
+
+    @Option(option = 'serve', description = 'Coordinator serve mode')
+    void setServe(boolean v) { if (v) addFlag('--serve') }
+
+    @Option(option = 'worker', description = 'Coordinator worker host:port')
+    void setWorker(String v) { addOpt('--worker', v) }
+
+    @Option(option = 'storage-backend', description = 'magma|couchstore')
+    void setStorageBackend(String v) { addOpt('--storage-backend', v) }
+}
+
+def swingbenchTask = { String name, String main ->
+    tasks.register(name, SwingbenchJavaExec) {
+        classpath = sourceSets.main.runtimeClasspath
+        mainClass = main
+        description "Run ${name} (args via --args / --cs / --user / --password; output to console)"
+    }
+}
+
+swingbenchApps.each { name, main ->
+    swingbenchTask(name, main)
+}
+
+tasks.register('printClasspath') {
+    group = 'swingbench'
+    doLast {
+        println sourceSets.main.runtimeClasspath.asPath
+    }
+}
+
+// Ensure application `run` also streams to console
+tasks.named('run', JavaExec).configure {
+    standardInput = System.in
+    standardOutput = System.out
+    errorOutput = System.err
+}
+
+jreleaser {
+    project {
+        name = 'swingbench-couchbase'
+        description = 'Couchbase Swingbench Port'
+        website = 'https://github.com/mminichino/swingbench-couchbase'
+        authors = ['Michael Minichino']
+        license = 'Apache-2.0'
+        copyright = '2026 Michael Minichino'
+    }
+
+    release {
+        github {
+            repoOwner = 'mminichino'
+            name = 'swingbench-couchbase'
+            branch = 'main'
+            changelog {
+                enabled = false
+            }
+        }
+    }
+
+    distributions {
+        app {
+            distributionType = 'JAVA_BINARY'
+            artifacts {
+                artifact {
+                    path = 'build/distributions/{{projectName}}-{{projectVersion}}.zip'
+                }
+            }
+        }
+    }
+}

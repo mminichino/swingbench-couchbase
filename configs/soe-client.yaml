@@ -1,0 +1,71 @@
+name: Order Entry (SQL++)
+comment: SOE 2.0 client-side SQL++/KV on Couchbase
+connection:
+  connectionString: couchbase://localhost
+  username: Administrator
+  password: password
+  bucket: swingbench
+  scope: soe
+  tls: false
+  createBucketIfMissing: false
+  storageBackend: magma
+  durability: NONE
+load:
+  users: 48
+  minDelayMs: 0
+  maxDelayMs: 0
+  interMinDelayMs: 5
+  interMaxDelayMs: 50
+  queryTimeoutSeconds: 55
+  maxTransactions: -1
+  runTime: "0:0"
+  statsCollectionStart: "0:0"
+  statsCollectionEnd: "0:0"
+  transactions:
+    - id: Customer Registration
+      shortName: NCR
+      className: com.codelry.util.database.swingbench.benchmarks.soe.NewCustomerProcess
+      weight: 15
+      enabled: true
+    - id: Update Customer Details
+      shortName: UCD
+      className: com.codelry.util.database.swingbench.benchmarks.soe.UpdateCustomerDetails
+      weight: 10
+      enabled: true
+    - id: Browse Products
+      shortName: BP
+      className: com.codelry.util.database.swingbench.benchmarks.soe.BrowseProducts
+      weight: 50
+      enabled: true
+    - id: Order Products
+      shortName: OP
+      className: com.codelry.util.database.swingbench.benchmarks.soe.NewOrderProcess
+      weight: 40
+      enabled: true
+    - id: Process Orders
+      shortName: PO
+      className: com.codelry.util.database.swingbench.benchmarks.soe.ProcessOrders
+      weight: 5
+      enabled: true
+    - id: Browse Orders
+      shortName: BO
+      className: com.codelry.util.database.swingbench.benchmarks.soe.BrowseAndUpdateOrders
+      weight: 5
+      enabled: true
+    - id: Sales Rep Query
+      shortName: SQ
+      className: com.codelry.util.database.swingbench.benchmarks.soe.SalesRepsOrdersQuery
+      weight: 2
+      enabled: false
+    - id: Warehouse Query
+      shortName: WQ
+      className: com.codelry.util.database.swingbench.benchmarks.soe.WarehouseOrdersQuery
+      weight: 2
+      enabled: false
+    - id: Warehouse Activity Query
+      shortName: WA
+      className: com.codelry.util.database.swingbench.benchmarks.soe.WarehouseActivityQuery
+      weight: 2
+      enabled: false
+output:
+  resultsFile: results.json

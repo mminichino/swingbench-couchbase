@@ -1,0 +1,49 @@
+name: TPC-C
+comment: TPC-C like OLTP workload on Couchbase
+connection:
+  connectionString: couchbase://localhost
+  username: Administrator
+  password: password
+  bucket: swingbench
+  scope: tpcc
+  tls: false
+  createBucketIfMissing: false
+  storageBackend: magma
+  durability: NONE
+load:
+  users: 1
+  minDelayMs: 0
+  maxDelayMs: 0
+  interMinDelayMs: 0
+  interMaxDelayMs: 1000
+  queryTimeoutSeconds: 55
+  maxTransactions: -1
+  runTime: "0:0"
+  transactions:
+    - id: New Order
+      shortName: NO
+      className: com.codelry.util.database.swingbench.benchmarks.tpcc.NewOrderTransaction
+      weight: 45
+      enabled: true
+    - id: Payment
+      shortName: PY
+      className: com.codelry.util.database.swingbench.benchmarks.tpcc.PaymentTransaction
+      weight: 43
+      enabled: true
+    - id: Order Status
+      shortName: OS
+      className: com.codelry.util.database.swingbench.benchmarks.tpcc.OrderStatusTransaction
+      weight: 4
+      enabled: true
+    - id: Delivery
+      shortName: DL
+      className: com.codelry.util.database.swingbench.benchmarks.tpcc.DeliveryTransaction
+      weight: 4
+      enabled: true
+    - id: Stock Level
+      shortName: SL
+      className: com.codelry.util.database.swingbench.benchmarks.tpcc.StockLevelTransaction
+      weight: 4
+      enabled: true
+output:
+  resultsFile: results.json

@@ -1,0 +1,39 @@
+name: TPC-H Like
+comment: TPC-H like analytic workload via co-located CBAS (statement runner)
+connection:
+  connectionString: couchbase://localhost
+  username: Administrator
+  password: password
+  bucket: swingbench
+  scope: tpch
+  tls: false
+  createBucketIfMissing: false
+  storageBackend: magma
+  analytics: colocated
+load:
+  users: 1
+  interMinDelayMs: 1000
+  interMaxDelayMs: 1000
+  queryTimeoutSeconds: 300
+  maxTransactions: -1
+  runTime: "0:0"
+  transactions:
+    - id: Statement Runner
+      shortName: SSR
+      className: com.codelry.util.database.swingbench.benchmarks.analytics.AnalyticsStatementRunner
+      weight: 100
+      enabled: true
+environment:
+  STATEMENTS_RESOURCE: statements/tpch_queries.xml
+  STATEMENTS_RUN_MODE: serial_once
+  ANALYTICS_TABLES:
+    - lineitem
+    - orders
+    - customer
+    - supplier
+    - part
+    - partsupp
+    - nation
+    - region
+output:
+  resultsFile: results.json

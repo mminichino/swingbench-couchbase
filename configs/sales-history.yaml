@@ -1,0 +1,97 @@
+name: Sales History
+comment: Sales History analytic workload via co-located CBAS
+connection:
+  connectionString: couchbase://localhost
+  username: Administrator
+  password: password
+  bucket: swingbench
+  scope: sh
+  tls: false
+  createBucketIfMissing: false
+  storageBackend: magma
+  analytics: colocated
+load:
+  users: 4
+  interMinDelayMs: 1000
+  interMaxDelayMs: 2000
+  queryTimeoutSeconds: 120
+  maxTransactions: -1
+  runTime: "0:0"
+  transactions:
+    - id: Sales Rollup by Month and Channel
+      shortName: SRMC
+      className: com.codelry.util.database.swingbench.benchmarks.sh.ShQueries$SalesRollupByMonth
+      weight: 65
+      enabled: true
+    - id: Sales Rollup by Week and Channel
+      shortName: SRWC
+      className: com.codelry.util.database.swingbench.benchmarks.sh.ShQueries$SalesRollupByWeek
+      weight: 75
+      enabled: true
+    - id: Sales Cube by Month and Channel
+      shortName: SCMC
+      className: com.codelry.util.database.swingbench.benchmarks.sh.ShQueries$SalesCubeByMonth
+      weight: 60
+      enabled: true
+    - id: Sales Cube by Week and Channel
+      shortName: SCWC
+      className: com.codelry.util.database.swingbench.benchmarks.sh.ShQueries$SalesCubeByWeek
+      weight: 50
+      enabled: true
+    - id: Product Sales Cube and Rollup by Year
+      shortName: PSCR
+      className: com.codelry.util.database.swingbench.benchmarks.sh.ShQueries$ProductSalesRollupCube
+      weight: 25
+      enabled: true
+    - id: Product Sales Cube and Rollup by Month
+      shortName: PMSCR
+      className: com.codelry.util.database.swingbench.benchmarks.sh.ShQueries$ProductMonthlySalesRollupCube
+      weight: 20
+      enabled: true
+    - id: Sales Moving Average
+      shortName: SMA
+      className: com.codelry.util.database.swingbench.benchmarks.sh.ShQueries$SalesMovingAverage
+      weight: 95
+      enabled: true
+    - id: Period to Period Sales Comparison
+      shortName: PPSC
+      className: com.codelry.util.database.swingbench.benchmarks.sh.ShQueries$PeriodToPeriodComparison
+      weight: 15
+      enabled: true
+    - id: Week to Week Sales Comparison
+      shortName: WWSC
+      className: com.codelry.util.database.swingbench.benchmarks.sh.ShQueries$WeekToWeekComparison
+      weight: 15
+      enabled: true
+    - id: Sales By Country For Given Year
+      shortName: SBCY
+      className: com.codelry.util.database.swingbench.benchmarks.sh.ShQueries$SalesByCountryForGivenYear
+      weight: 40
+      enabled: true
+    - id: Sales By Quarter Country
+      shortName: SBQC
+      className: com.codelry.util.database.swingbench.benchmarks.sh.ShQueries$SalesByQuarterCountry
+      weight: 30
+      enabled: true
+    - id: Sales By Week Country
+      shortName: SBWC
+      className: com.codelry.util.database.swingbench.benchmarks.sh.ShQueries$SalesByWeekCountry
+      weight: 30
+      enabled: true
+    - id: Top Sales Within Quarter
+      shortName: TSWQ
+      className: com.codelry.util.database.swingbench.benchmarks.sh.ShQueries$TopSalesWithinQuarter
+      weight: 20
+      enabled: true
+    - id: Top Sales Within Week
+      shortName: TSWW
+      className: com.codelry.util.database.swingbench.benchmarks.sh.ShQueries$TopSalesWithinWeek
+      weight: 20
+      enabled: true
+    - id: Simple Look Up
+      shortName: SLU
+      className: com.codelry.util.database.swingbench.benchmarks.sh.ShQueries$SimpleLookUp
+      weight: 100
+      enabled: true
+output:
+  resultsFile: results.json

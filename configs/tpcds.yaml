@@ -1,0 +1,50 @@
+name: TPC-DS Like
+comment: TPC-DS like analytic workload via co-located CBAS (statement runner)
+connection:
+  connectionString: couchbase://localhost
+  username: Administrator
+  password: password
+  bucket: swingbench
+  scope: tpcds
+  tls: false
+  createBucketIfMissing: false
+  storageBackend: magma
+  analytics: colocated
+load:
+  users: 1
+  interMinDelayMs: 1000
+  interMaxDelayMs: 1000
+  queryTimeoutSeconds: 300
+  maxTransactions: -1
+  runTime: "0:0"
+  transactions:
+    - id: Statement Runner
+      shortName: SSR
+      className: com.codelry.util.database.swingbench.benchmarks.analytics.AnalyticsStatementRunner
+      weight: 100
+      enabled: true
+environment:
+  STATEMENTS_RESOURCE: statements/tpcds_statements.xml
+  STATEMENTS_RUN_MODE: serial_stepped
+  ANALYTICS_TABLES:
+    - store_sales
+    - store_returns
+    - date_dim
+    - item
+    - customer
+    - store
+    - promotion
+    - customer_address
+    - customer_demographics
+    - household_demographics
+    - catalog_sales
+    - web_sales
+    - inventory
+    - warehouse
+    - call_center
+    - ship_mode
+    - reason
+    - income_band
+    - time_dim
+output:
+  resultsFile: results.json
