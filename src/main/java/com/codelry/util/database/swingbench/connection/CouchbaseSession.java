@@ -29,6 +29,8 @@ import java.util.stream.Collectors;
  * Cluster/bucket/session holder. Durability defaults to NONE (eventual).
  */
 public final class CouchbaseSession implements AutoCloseable {
+    /** Data service quota for buckets this port creates. 6 GiB. */
+    public static final int BUCKET_RAM_QUOTA_MB = 4 * 1024;
     private final Cluster cluster;
     private final Bucket bucket;
     private final String defaultScope;
@@ -93,11 +95,12 @@ public final class CouchbaseSession implements AutoCloseable {
                     ? StorageBackend.MAGMA
                     : StorageBackend.COUCHSTORE;
             BucketSettings settings = BucketSettings.create(cfg.bucket)
-                    .ramQuotaMB(Math.max(256, 100))
+                    .ramQuotaMB(BUCKET_RAM_QUOTA_MB)
                     .numReplicas(0)
                     .flushEnabled(true)
                     .storageBackend(backend);
-            System.out.println("Creating bucket '" + cfg.bucket + "' storageBackend=" + cfg.storageBackend);
+            System.out.println("Creating bucket '" + cfg.bucket + "' storageBackend=" + cfg.storageBackend
+                    + " ramQuotaMB=" + BUCKET_RAM_QUOTA_MB);
             cluster.buckets().createBucket(settings, CreateBucketOptions.createBucketOptions());
         } catch (BucketExistsException ignored) {
             System.out.println("Bucket '" + cfg.bucket + "' created concurrently");
@@ -107,7 +110,7 @@ public final class CouchbaseSession implements AutoCloseable {
                 System.err.println("Magma create failed (" + e.getMessage() + "); retrying with couchstore");
                 try {
                     BucketSettings settings = BucketSettings.create(cfg.bucket)
-                            .ramQuotaMB(256)
+                            .ramQuotaMB(BUCKET_RAM_QUOTA_MB)
                             .numReplicas(0)
                             .flushEnabled(true)
                             .storageBackend(StorageBackend.COUCHSTORE);

@@ -51,12 +51,13 @@ public final class TpccDataGenerator {
     public void run() throws Exception {
         session.ensureScopeAndCollections(scopeName, TpccSchema.COLLECTIONS);
         Scope scope = session.scope(scopeName);
+        System.out.println("Creating indexes...");
+        createIndexes();
         System.out.printf("Generating TPC-C warehouses=%d items=%d customers/district=%d kvConcurrency=%d%n",
                 warehouses, itemCount, customersPerDistrict, kv.concurrency());
 
         loadItems(scope);
         loadWarehousesAndStock(scope);
-        createIndexes();
         System.out.println("TPC-C generation complete.");
     }
 

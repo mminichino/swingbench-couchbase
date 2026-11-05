@@ -37,7 +37,9 @@ public final class SoeDataGenerator {
     public void run(long connectionNanos) throws Exception {
         long ddlStart = System.nanoTime();
         session.ensureScopeAndCollections(scopeName, SoeSchema.COLLECTIONS);
-        long collectionNanos = System.nanoTime() - ddlStart;
+        System.out.println("Creating indexes...");
+        SoeIndexes.createAll(session, session.connectionConfig().bucket, scopeName);
+        long indexNanos = System.nanoTime() - ddlStart;
         Scope scope = session.scope(scopeName);
         Counters counters = new Counters(scope.collection(SoeSchema.COUNTERS));
 
@@ -69,10 +71,6 @@ public final class SoeDataGenerator {
         counters.ensure(Counters.LOGON_SEQ, logons + 1L);
         writeMetadata(scope, 1, customers, 1, orders);
         long dataNanos = System.nanoTime() - dataStart;
-
-        long indexStart = System.nanoTime();
-        SoeIndexes.createAll(session, session.connectionConfig().bucket, scopeName);
-        long indexNanos = collectionNanos + (System.nanoTime() - indexStart);
 
         SoeLoadReport.print(session, scopeName, connectionNanos, dataNanos, indexNanos,
                 kv.documentsUpserted(), kv.batchesCompleted());
