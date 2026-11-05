@@ -2,6 +2,7 @@ package com.codelry.util.database.swingbench.connection;
 
 import com.codelry.util.database.swingbench.config.WorkloadConfig;
 import com.couchbase.client.core.env.PasswordAuthenticator;
+import com.couchbase.client.core.env.ThresholdLoggingTracerConfig;
 import com.couchbase.client.core.error.BucketExistsException;
 import com.couchbase.client.core.error.BucketNotFoundException;
 import com.couchbase.client.core.io.CollectionIdentifier;
@@ -29,8 +30,13 @@ import java.util.stream.Collectors;
  * Cluster/bucket/session holder. Durability defaults to NONE (eventual).
  */
 public final class CouchbaseSession implements AutoCloseable {
-    /** Data service quota for buckets this port creates. 6 GiB. */
+    /** Data service quota for buckets this port creates. 4 GiB. */
     public static final int BUCKET_RAM_QUOTA_MB = 4 * 1024;
+    /**
+     * Query calls slower than this are logged by the SDK threshold tracer.
+     * The SDK default is 1s, which flags normal CREATE INDEX round-trips.
+     */
+    private static final Duration QUERY_TRACER_THRESHOLD = Duration.ofSeconds(30);
     private final Cluster cluster;
     private final Bucket bucket;
     private final String defaultScope;
@@ -51,7 +57,9 @@ public final class CouchbaseSession implements AutoCloseable {
                         .queryTimeout(Duration.ofSeconds(cfg.queryTimeoutSeconds))
                         .connectTimeout(Duration.ofSeconds(20)))
                 .transactionsConfig(TransactionsConfig.builder()
-                        .timeout(Duration.ofSeconds(Math.max(15, cfg.queryTimeoutSeconds))));
+                        .timeout(Duration.ofSeconds(Math.max(15, cfg.queryTimeoutSeconds))))
+                .thresholdLoggingTracerConfig(ThresholdLoggingTracerConfig.builder()
+                        .queryThreshold(QUERY_TRACER_THRESHOLD));
 
         ClusterEnvironment env = envBuilder.build();
         ClusterOptions options = ClusterOptions
