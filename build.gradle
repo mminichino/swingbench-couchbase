@@ -10,7 +10,7 @@ plugins {
 }
 
 group = 'com.codelry.util.database'
-version = '0.1.0'
+version = '0.2.0'
 
 java {
     toolchain {
@@ -82,10 +82,8 @@ tasks.register('updateReadmeAppVersion') {
     doLast {
         def text = readmeFile.getText('UTF-8')
         text = text.replaceFirst(/(?m)^# Couchbase Swingbench Port \d+\.\d+\.\d+/, "# Couchbase Swingbench Port ${ver}")
-        text = text.replaceAll(
-                /releases\/download\/v\d+\.\d+\.\d+\/swingbench-couchbase-\d+\.\d+\.\d+\.zip/,
-                "releases/download/v${ver}/swingbench-couchbase-${ver}.zip"
-        )
+        text = text.replaceAll(/v\d+\.\d+\.\d+(?=\/swingbench-couchbase-)/, "v${ver}")
+        text = text.replaceAll(/swingbench-couchbase-\d+\.\d+\.\d+/, "swingbench-couchbase-${ver}")
         readmeFile.write(text, 'UTF-8')
     }
 }

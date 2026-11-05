@@ -1,0 +1,73 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Decide whether to release
+        id: gate
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          version=$(sed -n "s/^version = '\\([0-9][0-9]*\\.[0-9][0-9]*\\.[0-9][0-9]*\\)'/\\1/p" build.gradle)
+          if [ -z "$version" ]; then
+            echo "build.gradle version must be numeric major.minor.patch" >&2
+            exit 1
+          fi
+          echo "Project version: $version"
+          if git rev-parse -q --verify "refs/tags/v${version}" >/dev/null; then
+            echo "Tag v${version} already exists. Skipping."
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if latest=$(gh release view --json tagName --jq .tagName 2>/dev/null); then
+            latest=${latest#v}
+            if ! [[ "$latest" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "Latest release tag is not major.minor.patch: v${latest}" >&2
+              exit 1
+            fi
+            lower=$(printf '%s\n%s\n' "$latest" "$version" | sort -V | head -n 1)
+            if [ "$lower" != "$latest" ] || [ "$latest" = "$version" ]; then
+              echo "Project version ${version} is not higher than ${latest}. Skipping."
+              echo "needed=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "Project version ${version} is higher than ${latest}."
+          else
+            echo "No GitHub release exists yet."
+          fi
+          echo "needed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Configure git identity
+        if: steps.gate.outputs.needed == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Publish GitHub release
+        if: steps.gate.outputs.needed == 'true'
+        env:
+          JRELEASER_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./gradlew test distZip jreleaserRelease

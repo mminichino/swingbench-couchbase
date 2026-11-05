@@ -1,4 +1,4 @@
-# Couchbase Swingbench Port 0.1.0
+# Couchbase Swingbench Port 0.2.0
 
 A from-scratch port of [Swingbench](https://www.dominicgiles.com/swingbench/) to Couchbase Enterprise 8+.
 
@@ -7,9 +7,9 @@ Oracle SQL / JDBC / PL/SQL workloads are reimplemented against Couchbase using S
 ## Download
 
 ```bash
-curl -OLs https://github.com/mminichino/swingbench-couchbase/releases/download/v0.1.0/swingbench-couchbase-0.1.0.zip
-unzip swingbench-couchbase-0.1.0.zip
-cd swingbench-couchbase-0.1.0
+curl -OLs https://github.com/mminichino/swingbench-couchbase/releases/download/v0.2.0/swingbench-couchbase-0.2.0.zip
+unzip swingbench-couchbase-0.2.0.zip
+cd swingbench-couchbase-0.2.0
 bin/charbench -h
 ```
 
@@ -80,9 +80,12 @@ Requires JDK 21+.
 
 ```bash
 ./gradlew build
-make dist          # build/distributions/swingbench-couchbase-0.1.0.zip
-make release       # tag + GitHub release via JReleaser (needs git + GH token)
+make dist          # build/distributions/swingbench-couchbase-0.2.0.zip
+make release       # manual tag + GitHub release via JReleaser (needs git + GH token)
+make publish       # manual publish to Maven Central
 ```
+
+A push to `main` creates the GitHub release when `version` in `build.gradle` is a higher `major.minor.patch` than the latest release. That workflow runs `test`, `distZip`, and `jreleaserRelease`. `make release` stays available and does not consult the latest release, so it can retry or cut a release from a machine. `make publish` stays the manual Maven Central path.
 
 ## Quick start (CLI)
 
