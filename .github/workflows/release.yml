@@ -70,4 +70,4 @@ jobs:
         if: steps.gate.outputs.needed == 'true'
         env:
           JRELEASER_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: ./gradlew test distZip jreleaserRelease
+        run: ./gradlew test distZip jreleaserRelease --stacktrace

@@ -303,6 +303,11 @@ jreleaser {
             changelog {
                 enabled = false
             }
+            // JReleaser closes a milestone by default. That call needs the Issues API,
+            // which the Actions token does not have, and it runs after the zip is uploaded.
+            milestone {
+                close = false
+            }
         }
     }
 
