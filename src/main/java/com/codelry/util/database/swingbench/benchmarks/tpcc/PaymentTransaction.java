@@ -9,7 +9,6 @@ import com.couchbase.client.java.json.JsonObject;
 import com.couchbase.client.java.transactions.TransactionGetResult;
 
 import java.time.Instant;
-import java.util.List;
 import java.util.Map;
 
 public class PaymentTransaction extends TPCTransaction {
@@ -36,20 +35,8 @@ public class PaymentTransaction extends TPCTransaction {
         final int customerId;
         if (RandomGenerator.randomInteger(1, 100) <= 60) {
             String last = randomLastName(RandomGenerator.randomInteger(0, 999));
-            String q = "SELECT c_id FROM `" + session.connectionConfig().bucket + "`.`" + scope.name()
-                    + "`.`" + TpccSchema.CUSTOMER + "` WHERE c_w_id=$w AND c_d_id=$d AND c_last=$last "
-                    + "ORDER BY c_first";
-            List<JsonObject> rows = session.cluster().reactive().query(q, CouchbaseSession.queryOptions()
-                            .parameters(JsonObject.create().put("w", cWId).put("d", cDId).put("last", last)))
-                    .flatMapMany(r -> r.rowsAsObject())
-                    .collectList()
-                    .block();
-            if (rows == null || rows.isEmpty()) {
-                customerId = RandomGenerator.randomInteger(1, maxCustomerId);
-            } else {
-                int mid = (rows.size() - 1) / 2;
-                customerId = rows.get(mid).getInt("c_id");
-            }
+            customerId = customerByLastName(scope, cWId, cDId, last,
+                    RandomGenerator.randomInteger(1, maxCustomerId));
         } else {
             customerId = RandomGenerator.randomInteger(1, maxCustomerId);
         }

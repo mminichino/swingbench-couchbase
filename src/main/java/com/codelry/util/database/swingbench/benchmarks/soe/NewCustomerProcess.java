@@ -1,12 +1,12 @@
 package com.codelry.util.database.swingbench.benchmarks.soe;
 
-import com.codelry.util.database.swingbench.connection.CouchbaseSession;
 import com.codelry.util.database.swingbench.framework.RandomGenerator;
 import com.codelry.util.database.swingbench.framework.SwingBenchException;
 import com.codelry.util.database.swingbench.keys.Counters;
 import com.codelry.util.database.swingbench.keys.DocumentKeys;
 import com.codelry.util.database.swingbench.util.SeedData;
 import com.couchbase.client.java.Scope;
+import com.couchbase.client.java.json.JsonArray;
 import com.couchbase.client.java.json.JsonObject;
 
 import java.time.Instant;
@@ -40,7 +40,6 @@ public class NewCustomerProcess extends OrderEntryProcess {
 
     @Override
     public void execute(Map<String, Object> params) throws SwingBenchException {
-        CouchbaseSession session = session(params);
         Scope scope = soeScope(params);
         Counters ctr = counters(scope);
 
@@ -69,56 +68,53 @@ public class NewCustomerProcess extends OrderEntryProcess {
         Instant since = now.minus(RandomGenerator.randomInteger(1, 4) * 365L, ChronoUnit.DAYS);
         Instant expiry = now.plus(RandomGenerator.randomInteger(365, 1460), ChronoUnit.DAYS);
 
+        JsonArray addresses = JsonArray.create();
+        addresses.add(JsonObject.create()
+                .put("address_id", addressId)
+                .put("customer_id", custId)
+                .put("date_created", now.toString())
+                .put("house_no_or_name", String.valueOf(RandomGenerator.randomInteger(1, HOUSE_NO_RANGE)))
+                .put("street_name", "Street Name")
+                .put("town", town)
+                .put("county", county)
+                .put("country", country)
+                .put("post_code", "Postcode")
+                .putNull("zip_code"));
+        JsonArray cards = JsonArray.create();
+        cards.add(JsonObject.create()
+                .put("card_id", cardId)
+                .put("customer_id", custId)
+                .put("card_type", "Visa (Debit)")
+                .put("card_number", RandomGenerator.randomLong(1_111_111_111L, 9_999_999_999L))
+                .put("expiry_date", expiry.toString())
+                .put("is_valid", "Y")
+                .put("security_code", RandomGenerator.randomInteger(1111, 9999)));
+        JsonObject customer = JsonObject.create()
+                .put("_v", 1)
+                .put("customer_id", custId)
+                .put("cust_first_name", first)
+                .put("cust_last_name", last)
+                .put("cust_first_name_lc", first.toLowerCase(java.util.Locale.ROOT))
+                .put("cust_last_name_lc", last.toLowerCase(java.util.Locale.ROOT))
+                .put("nls_language", lang)
+                .put("nls_territory", territory)
+                .put("credit_limit", RandomGenerator.randomInteger(MIN_CREDITLIMIT, MAX_CREDITLIMIT))
+                .put("cust_email", first + "." + last + "@example.com")
+                .put("account_mgr_id", RandomGenerator.randomInteger(MIN_SALESID, MAX_SALESID))
+                .put("customer_since", since.toString())
+                .put("customer_class", "Ocasional")
+                .put("suggestions", "Music")
+                .put("dob", dob.toString())
+                .put("mailshot", "Y")
+                .put("partner_mailshot", "N")
+                .put("preferred_address", addressId)
+                .put("preferred_card", cardId)
+                .put("addresses", addresses)
+                .put("cards", cards);
         try {
-            session.cluster().transactions().run(ctx -> {
-                JsonObject customer = JsonObject.create()
-                        .put("customer_id", custId)
-                        .put("cust_first_name", first)
-                        .put("cust_last_name", last)
-                        .put("nls_language", lang)
-                        .put("nls_territory", territory)
-                        .put("credit_limit", RandomGenerator.randomInteger(MIN_CREDITLIMIT, MAX_CREDITLIMIT))
-                        .put("cust_email", first + "." + last + "@example.com")
-                        .put("account_mgr_id", RandomGenerator.randomInteger(MIN_SALESID, MAX_SALESID))
-                        .put("customer_since", since.toString())
-                        .put("customer_class", "Ocasional")
-                        .put("suggestions", "Music")
-                        .put("dob", dob.toString())
-                        .put("mailshot", "Y")
-                        .put("partner_mailshot", "N")
-                        .put("preferred_address", addressId)
-                        .put("preferred_card", cardId);
-                ctx.insert(scope.collection(SoeSchema.CUSTOMERS), DocumentKeys.customer(custId), customer);
-
-                JsonObject address = JsonObject.create()
-                        .put("address_id", addressId)
-                        .put("customer_id", custId)
-                        .put("date_created", now.toString())
-                        .put("house_no_or_name", String.valueOf(RandomGenerator.randomInteger(1, HOUSE_NO_RANGE)))
-                        .put("street_name", "Street Name")
-                        .put("town", town)
-                        .put("county", county)
-                        .put("country", country)
-                        .put("post_code", "Postcode")
-                        .putNull("zip_code");
-                ctx.insert(scope.collection(SoeSchema.ADDRESSES), DocumentKeys.address(addressId), address);
-
-                JsonObject card = JsonObject.create()
-                        .put("card_id", cardId)
-                        .put("customer_id", custId)
-                        .put("card_type", "Visa (Debit)")
-                        .put("card_number", RandomGenerator.randomLong(1_111_111_111L, 9_999_999_999L))
-                        .put("expiry_date", expiry.toString())
-                        .put("is_valid", "Y")
-                        .put("security_code", RandomGenerator.randomInteger(1111, 9999));
-                ctx.insert(scope.collection(SoeSchema.CARD_DETAILS), DocumentKeys.card(cardId), card);
-            });
+            scope.collection(SoeSchema.CUSTOMERS).insert(DocumentKeys.customer(custId), customer);
             logon(scope, custId);
             getCustomerDetails(scope, custId);
-            // Extend random range for subsequent txns in this JVM
-            if (custId > MAX_CUSTID) {
-                MAX_CUSTID = custId;
-            }
         } catch (Exception e) {
             throw new SwingBenchException(e);
         }

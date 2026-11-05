@@ -6,17 +6,20 @@ import com.codelry.util.database.swingbench.framework.SwingBenchException;
 import com.codelry.util.database.swingbench.framework.SwingBenchTask;
 import com.codelry.util.database.swingbench.keys.Counters;
 import com.codelry.util.database.swingbench.keys.DocumentKeys;
+import com.couchbase.client.core.error.DocumentNotFoundException;
 import com.couchbase.client.java.Collection;
 import com.couchbase.client.java.Scope;
+import com.couchbase.client.java.json.JsonArray;
 import com.couchbase.client.java.json.JsonObject;
 import com.couchbase.client.java.kv.GetResult;
 import com.couchbase.client.java.kv.UpsertOptions;
-import com.couchbase.client.java.query.QueryResult;
-import com.couchbase.client.java.query.QueryScanConsistency;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 public abstract class OrderEntryProcess extends SwingBenchTask {
@@ -83,22 +86,7 @@ public abstract class OrderEntryProcess extends SwingBenchTask {
                     } catch (Exception ignored) {
                     }
                 } catch (Exception e) {
-                    // Fall back to query
-                    CouchbaseSession session = session(params);
-                    String bucket = session.connectionConfig().bucket;
-                    String sn = scope.name();
-                    String q = "SELECT MIN(customer_id) AS mn, MAX(customer_id) AS mx FROM `"
-                            + bucket + "`.`" + sn + "`.`" + SoeSchema.CUSTOMERS + "`";
-                    QueryResult rs = session.cluster().query(q, CouchbaseSession.queryOptions()
-                            .scanConsistency(QueryScanConsistency.REQUEST_PLUS));
-                    if (!rs.rowsAsObject().isEmpty()) {
-                        JsonObject row = rs.rowsAsObject().get(0);
-                        MIN_CUSTID = row.getLong("mn") == null ? 1 : row.getLong("mn");
-                        MAX_CUSTID = row.getLong("mx") == null ? 1 : row.getLong("mx");
-                    } else {
-                        MIN_CUSTID = 1;
-                        MAX_CUSTID = 1;
-                    }
+                    throw new SwingBenchException("SOE customer metadata is missing. Reload with oewizard.", e);
                 }
                 loadWarehouseRange(params);
             } catch (Exception e) {
@@ -109,33 +97,32 @@ public abstract class OrderEntryProcess extends SwingBenchTask {
 
     protected void loadWarehouseRange(Map<String, Object> params) {
         try {
-            CouchbaseSession session = session(params);
-            Scope scope = soeScope(params);
-            String q = "SELECT MIN(warehouse_id) AS mn, MAX(warehouse_id) AS mx FROM `"
-                    + session.connectionConfig().bucket + "`.`" + scope.name() + "`.`"
-                    + SoeSchema.WAREHOUSES + "`";
-            QueryResult rs = session.cluster().query(q, CouchbaseSession.queryOptions()
-                    .scanConsistency(QueryScanConsistency.REQUEST_PLUS));
-            if (!rs.rowsAsObject().isEmpty()) {
-                JsonObject row = rs.rowsAsObject().get(0);
-                if (row.getInt("mn") != null) {
-                    MIN_WAREHOUSE_ID = row.getInt("mn");
-                }
-                if (row.getInt("mx") != null) {
-                    MAX_WAREHOUSE_ID = row.getInt("mx");
-                }
-            }
+            Collection meta = soeScope(params).collection(SoeSchema.ORDERENTRY_METADATA);
+            MIN_WAREHOUSE_ID = Integer.parseInt(meta.get(DocumentKeys.metadata("SOE_MIN_WAREHOUSE_ID"))
+                    .contentAsObject().getString("metadata_value"));
+            MAX_WAREHOUSE_ID = Integer.parseInt(meta.get(DocumentKeys.metadata("SOE_MAX_WAREHOUSE_ID"))
+                    .contentAsObject().getString("metadata_value"));
         } catch (Exception ignored) {
+            MIN_WAREHOUSE_ID = 1;
+            MAX_WAREHOUSE_ID = 1000;
         }
     }
 
     protected void logon(Scope scope, long custId) {
-        long id = counters(scope).next(Counters.LOGON_SEQ);
+        String key = DocumentKeys.newLogon();
         JsonObject doc = JsonObject.create()
-                .put("logon_id", id)
+                .put("logon_id", key.substring("logon::".length()))
                 .put("customer_id", custId)
                 .put("logon_date", Instant.now().toString());
-        scope.collection(SoeSchema.LOGON).upsert(DocumentKeys.logon(id), doc, UpsertOptions.upsertOptions());
+        scope.collection(SoeSchema.LOGON).upsert(key, doc, UpsertOptions.upsertOptions());
+    }
+
+    protected JsonObject readCustomer(Scope scope, long custId) {
+        try {
+            return scope.collection(SoeSchema.CUSTOMERS).get(DocumentKeys.customer(custId)).contentAsObject();
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     protected void getCustomerDetails(Scope scope, long custId) {
@@ -149,9 +136,11 @@ public abstract class OrderEntryProcess extends SwingBenchTask {
                                                   String firstName, String lastName) {
         String q = "SELECT customer_id FROM `" + session.connectionConfig().bucket + "`.`"
                 + scope.name() + "`.`" + SoeSchema.CUSTOMERS + "` "
-                + "WHERE LOWER(cust_last_name) = LOWER($last) AND LOWER(cust_first_name) = LOWER($first) LIMIT 4";
+                + "WHERE cust_last_name_lc = $last AND cust_first_name_lc = $first LIMIT 4";
         List<JsonObject> rows = session.cluster().reactive().query(q, CouchbaseSession.queryOptions()
-                        .parameters(JsonObject.create().put("last", lastName).put("first", firstName)))
+                        .parameters(JsonObject.create()
+                                .put("last", lastName == null ? "" : lastName.toLowerCase(Locale.ROOT))
+                                .put("first", firstName == null ? "" : firstName.toLowerCase(Locale.ROOT))))
                 .flatMapMany(result -> result.rowsAsObject())
                 .collectList()
                 .block();
@@ -167,24 +156,26 @@ public abstract class OrderEntryProcess extends SwingBenchTask {
         return ids;
     }
 
-    protected void getAddressDetails(CouchbaseSession session, Scope scope, long custId) {
-        String q = "SELECT META().id FROM `" + session.connectionConfig().bucket + "`.`"
-                + scope.name() + "`.`" + SoeSchema.ADDRESSES + "` WHERE customer_id = $cid LIMIT 4";
-        session.cluster().reactive().query(q, CouchbaseSession.queryOptions()
-                        .parameters(JsonObject.create().put("cid", custId)))
-                .flatMapMany(r -> r.rowsAsObject())
-                .then()
-                .block();
+    /** Preferred address lives on the customer. The read is the customer document. */
+    protected void getAddressDetails(JsonObject customer) {
+        if (customer == null) {
+            return;
+        }
+        JsonArray addresses = customer.getArray("addresses");
+        if (addresses != null && !addresses.isEmpty()) {
+            addresses.getObject(0).get("address_id");
+        }
     }
 
-    protected void getCardDetails(CouchbaseSession session, Scope scope, long custId) {
-        String q = "SELECT META().id FROM `" + session.connectionConfig().bucket + "`.`"
-                + scope.name() + "`.`" + SoeSchema.CARD_DETAILS + "` WHERE customer_id = $cid LIMIT 4";
-        session.cluster().reactive().query(q, CouchbaseSession.queryOptions()
-                        .parameters(JsonObject.create().put("cid", custId)))
-                .flatMapMany(r -> r.rowsAsObject())
-                .then()
-                .block();
+    /** Preferred card lives on the customer. The read is the customer document. */
+    protected void getCardDetails(JsonObject customer) {
+        if (customer == null) {
+            return;
+        }
+        JsonArray cards = customer.getArray("cards");
+        if (cards != null && !cards.isEmpty()) {
+            cards.getObject(0).get("card_id");
+        }
     }
 
     protected List<Long> getOrdersByCustomer(CouchbaseSession session, Scope scope, long custId) {
@@ -217,32 +208,44 @@ public abstract class OrderEntryProcess extends SwingBenchTask {
         }
     }
 
-    protected List<ProductDetails> getProductDetailsByCategory(CouchbaseSession session, Scope scope, int catId) {
+    protected List<ProductDetails> getProductDetailsByCategory(Scope scope, int catId) {
         int warehouseId = RandomGenerator.randomInteger(MIN_WAREHOUSE_ID, MAX_WAREHOUSE_ID);
-        String q = "SELECT p.product_id, i.quantity_on_hand, p.list_price "
-                + "FROM `" + session.connectionConfig().bucket + "`.`" + scope.name() + "`.`"
-                + SoeSchema.PRODUCT_INFORMATION + "` p "
-                + "JOIN `" + session.connectionConfig().bucket + "`.`" + scope.name() + "`.`"
-                + SoeSchema.INVENTORIES + "` i ON p.product_id = i.product_id "
-                + "WHERE p.category_id = $cat AND i.warehouse_id = $wh LIMIT 3";
-        List<JsonObject> rows = session.cluster().reactive().query(q, CouchbaseSession.queryOptions()
-                        .parameters(JsonObject.create().put("cat", catId).put("wh", warehouseId)))
-                .flatMapMany(r -> r.rowsAsObject())
-                .collectList()
-                .block();
+        JsonObject category;
+        try {
+            category = scope.collection(SoeSchema.CATEGORIES)
+                    .get(DocumentKeys.category(catId)).contentAsObject();
+        } catch (DocumentNotFoundException e) {
+            return List.of();
+        }
+        JsonArray products = category.getArray("products");
+        if (products == null || products.isEmpty()) {
+            return List.of();
+        }
+        List<Integer> ids = new ArrayList<>(products.size());
+        Map<Integer, Double> prices = new HashMap<>();
+        for (int i = 0; i < products.size(); i++) {
+            JsonObject product = products.getObject(i);
+            Integer pid = product.getInt("product_id");
+            if (pid == null) {
+                continue;
+            }
+            ids.add(pid);
+            Number price = product.getNumber("list_price");
+            prices.put(pid, price == null ? pid.doubleValue() : price.doubleValue());
+        }
+        Collections.shuffle(ids);
         List<ProductDetails> list = new ArrayList<>();
-        if (rows != null) {
-            for (JsonObject row : rows) {
-                Number pid = row.getNumber("product_id");
-                Number qoh = row.getNumber("quantity_on_hand");
-                Number price = row.getNumber("list_price");
-                if (pid != null) {
-                    list.add(new ProductDetails(
-                            pid.intValue(),
-                            warehouseId,
-                            qoh == null ? 0 : qoh.intValue(),
-                            price == null ? pid.doubleValue() : price.doubleValue()));
-                }
+        for (int pid : ids) {
+            if (list.size() == 3) {
+                break;
+            }
+            try {
+                JsonObject inv = scope.collection(SoeSchema.INVENTORIES)
+                        .get(DocumentKeys.inventory(pid, warehouseId)).contentAsObject();
+                Number qoh = inv.getNumber("quantity_on_hand");
+                list.add(new ProductDetails(pid, warehouseId, qoh == null ? 0 : qoh.intValue(), prices.get(pid)));
+            } catch (DocumentNotFoundException ignored) {
+                // This warehouse does not stock the product.
             }
         }
         return list;

@@ -6,6 +6,7 @@ import com.codelry.util.database.swingbench.framework.SwingBenchException;
 import com.codelry.util.database.swingbench.keys.Counters;
 import com.codelry.util.database.swingbench.keys.DocumentKeys;
 import com.couchbase.client.java.Scope;
+import com.couchbase.client.java.json.JsonArray;
 import com.couchbase.client.java.json.JsonObject;
 import com.couchbase.client.java.transactions.TransactionGetResult;
 
@@ -28,15 +29,15 @@ public class NewOrderProcess extends OrderEntryProcess {
         long custId = RandomGenerator.randomLong(MIN_CUSTID, MAX_CUSTID);
 
         logon(scope, custId);
-        getCustomerDetails(scope, custId);
-        getAddressDetails(session, scope, custId);
-        getCardDetails(session, scope, custId);
+        JsonObject customer = readCustomer(scope, custId);
+        getAddressDetails(customer);
+        getCardDetails(customer);
         thinkSleep(params);
 
         List<ProductDetails> productOrders = List.of();
         int browses = RandomGenerator.randomInteger(1, MAX_BROWSE_CATEGORY);
         for (int i = 0; i < browses; i++) {
-            productOrders = getProductDetailsByCategory(session, scope,
+            productOrders = getProductDetailsByCategory(scope,
                     RandomGenerator.randomInteger(MIN_CATEGORY, MAX_CATEGORY));
             thinkSleep(params);
         }
@@ -91,13 +92,16 @@ public class NewOrderProcess extends OrderEntryProcess {
                     line++;
                 }
                 order.put("order_total", total);
-                ctx.insert(scope.collection(SoeSchema.ORDERS), DocumentKeys.order(orderId), order);
-
+                JsonArray lines = JsonArray.create();
                 for (JsonObject item : items) {
-                    int lineId = item.getInt("line_item_id");
-                    ctx.insert(scope.collection(SoeSchema.ORDER_ITEMS),
-                            DocumentKeys.orderItem(orderId, lineId), item);
+                    lines.add(item);
                 }
+                order.put("items", lines);
+                if (customer != null) {
+                    order.put("cust_first_name", customer.getString("cust_first_name"));
+                    order.put("cust_last_name", customer.getString("cust_last_name"));
+                }
+                ctx.insert(scope.collection(SoeSchema.ORDERS), DocumentKeys.order(orderId), order);
 
                 for (InvDelta d : inv) {
                     String key = DocumentKeys.inventory(d.productId, d.warehouseId);

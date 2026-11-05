@@ -5,11 +5,11 @@ import com.codelry.util.database.swingbench.framework.RandomGenerator;
 import com.codelry.util.database.swingbench.framework.SwingBenchException;
 import com.codelry.util.database.swingbench.keys.DocumentKeys;
 import com.couchbase.client.java.Scope;
+import com.couchbase.client.java.json.JsonArray;
 import com.couchbase.client.java.json.JsonObject;
 import com.couchbase.client.java.transactions.TransactionGetResult;
 
 import java.time.Instant;
-import java.util.List;
 import java.util.Map;
 
 public class DeliveryTransaction extends TPCTransaction {
@@ -26,49 +26,45 @@ public class DeliveryTransaction extends TPCTransaction {
         int carrierId = RandomGenerator.randomInteger(1, 10);
         Instant now = Instant.now();
         try {
-            // Single transaction covering all 10 districts (Swingbench style)
             session.cluster().transactions().run(ctx -> {
                 for (int dId = 1; dId <= TpccSchema.DISTRICTS_PER_WAREHOUSE; dId++) {
-                    String q = "SELECT no_o_id FROM `" + session.connectionConfig().bucket + "`.`"
-                            + scope.name() + "`.`" + TpccSchema.NEW_ORDER
-                            + "` WHERE no_w_id=$w AND no_d_id=$d ORDER BY no_o_id LIMIT 1";
-                    List<JsonObject> rows = session.cluster().query(q, CouchbaseSession.queryOptions()
-                                    .parameters(JsonObject.create().put("w", wId).put("d", dId)))
-                            .rowsAsObject();
-                    if (rows.isEmpty()) {
-                        continue;
-                    }
-                    int oId = rows.get(0).getInt("no_o_id");
-                    TransactionGetResult noGr;
+                    TransactionGetResult headGr;
                     try {
-                        noGr = ctx.get(scope.collection(TpccSchema.NEW_ORDER),
-                                DocumentKeys.tpccNewOrder(wId, dId, oId));
+                        headGr = ctx.get(scope.collection(TpccSchema.NEW_ORDER),
+                                DocumentKeys.tpccNewOrderHead(wId, dId));
                     } catch (Exception e) {
                         continue;
                     }
-                    ctx.remove(noGr);
-
-                    TransactionGetResult oGr = ctx.get(scope.collection(TpccSchema.ORDERS),
-                            DocumentKeys.tpccOrder(wId, dId, oId));
+                    JsonObject head = headGr.contentAs(JsonObject.class);
+                    int oldest = head.getInt("oldest") == null ? 1 : head.getInt("oldest");
+                    int next = head.getInt("next") == null ? oldest : head.getInt("next");
+                    if (oldest >= next) {
+                        continue;
+                    }
+                    TransactionGetResult oGr;
+                    try {
+                        oGr = ctx.get(scope.collection(TpccSchema.ORDERS),
+                                DocumentKeys.tpccOrder(wId, dId, oldest));
+                    } catch (Exception e) {
+                        continue;
+                    }
                     JsonObject order = oGr.contentAs(JsonObject.class);
                     int cId = order.getInt("o_c_id");
                     order.put("o_carrier_id", carrierId);
-                    ctx.replace(oGr, order);
-
                     double sum = 0;
-                    int lines = order.getInt("o_ol_cnt") == null ? 15 : order.getInt("o_ol_cnt");
-                    for (int n = 1; n <= lines; n++) {
-                        try {
-                            TransactionGetResult olGr = ctx.get(scope.collection(TpccSchema.ORDER_LINE),
-                                    DocumentKeys.tpccOrderLine(wId, dId, oId, n));
-                            JsonObject ol = olGr.contentAs(JsonObject.class);
-                            ol.put("ol_delivery_d", now.toString());
-                            sum += ol.getNumber("ol_amount") == null ? 0
-                                    : ol.getNumber("ol_amount").doubleValue();
-                            ctx.replace(olGr, ol);
-                        } catch (Exception ignored) {
+                    JsonArray lines = order.getArray("o_lines");
+                    if (lines != null) {
+                        for (int n = 0; n < lines.size(); n++) {
+                            JsonObject line = lines.getObject(n);
+                            line.put("ol_delivery_d", now.toString());
+                            sum += line.getNumber("ol_amount") == null ? 0
+                                    : line.getNumber("ol_amount").doubleValue();
                         }
                     }
+                    ctx.replace(oGr, order);
+
+                    head.put("oldest", oldest + 1);
+                    ctx.replace(headGr, head);
 
                     TransactionGetResult cGr = ctx.get(scope.collection(TpccSchema.CUSTOMER),
                             DocumentKeys.tpccCustomer(wId, dId, cId));

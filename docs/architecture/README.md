@@ -64,7 +64,7 @@ Reimplemented (not copied) from Swingbench harness concepts:
 - Connection/cluster lifecycle and pooling analogs via SDK
 - Per-transaction latency histograms / percentiles, TPS/TPM, error counts
 - Coordinator fan-out for multi-host runs
-- Wizard pipeline: create scope/collections → load data → indexes → validate
+- Wizard pipeline: create scope/collections, then indexes when a workload still has SQL++ predicates, then load data, then validate
 
 ## Explicit non-goals
 

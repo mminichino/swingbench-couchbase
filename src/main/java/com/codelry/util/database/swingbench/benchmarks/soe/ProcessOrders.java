@@ -1,14 +1,13 @@
 package com.codelry.util.database.swingbench.benchmarks.soe;
 
-import com.codelry.util.database.swingbench.connection.CouchbaseSession;
 import com.codelry.util.database.swingbench.framework.RandomGenerator;
 import com.codelry.util.database.swingbench.framework.SwingBenchException;
+import com.codelry.util.database.swingbench.keys.CasUpdate;
 import com.codelry.util.database.swingbench.keys.DocumentKeys;
+import com.couchbase.client.core.error.DocumentNotFoundException;
 import com.couchbase.client.java.Scope;
 import com.couchbase.client.java.json.JsonObject;
-import com.couchbase.client.java.transactions.TransactionGetResult;
 
-import java.util.List;
 import java.util.Map;
 
 public class ProcessOrders extends OrderEntryProcess {
@@ -19,29 +18,32 @@ public class ProcessOrders extends OrderEntryProcess {
 
     @Override
     public void execute(Map<String, Object> params) throws SwingBenchException {
-        CouchbaseSession session = session(params);
         Scope scope = soeScope(params);
-        String bucket = session.connectionConfig().bucket;
-        String q = "SELECT o.order_id FROM `" + bucket + "`.`" + scope.name() + "`.`" + SoeSchema.ORDERS
-                + "` o WHERE o.order_status <= 4 LIMIT 10";
-        List<JsonObject> rows = session.cluster().reactive().query(q, CouchbaseSession.queryOptions())
-                .flatMapMany(r -> r.rowsAsObject())
-                .collectList()
-                .block();
-        if (rows == null || rows.isEmpty()) {
-            throw new SwingBenchException("No orders awaiting processing");
+        for (int attempt = 0; attempt < 48; attempt++) {
+            long orderId = RandomGenerator.randomLong(MIN_ORDERID, MAX_ORDERID);
+            String key = DocumentKeys.order(orderId);
+            try {
+                JsonObject current = scope.collection(SoeSchema.ORDERS).get(key).contentAsObject();
+                int status = current.getInt("order_status") == null ? ORDER_PROCESSED : current.getInt("order_status");
+                if (status > AWAITING_PROCESSING) {
+                    continue;
+                }
+                int newStatus = RandomGenerator.randomInteger(AWAITING_PROCESSING + 1, ORDER_PROCESSED);
+                boolean[] updated = {false};
+                CasUpdate.update(scope.collection(SoeSchema.ORDERS), key, order -> {
+                    int now = order.getInt("order_status") == null ? ORDER_PROCESSED : order.getInt("order_status");
+                    if (now <= AWAITING_PROCESSING) {
+                        order.put("order_status", newStatus);
+                        updated[0] = true;
+                    }
+                });
+                if (updated[0]) {
+                    return;
+                }
+            } catch (DocumentNotFoundException ignored) {
+                // Sparse runtime ids are outside the loaded range; try another loaded id.
+            }
         }
-        long orderId = rows.get(0).getNumber("order_id").longValue();
-        int newStatus = RandomGenerator.randomInteger(AWAITING_PROCESSING + 1, ORDER_PROCESSED);
-        try {
-            session.cluster().transactions().run(ctx -> {
-                TransactionGetResult gr = ctx.get(scope.collection(SoeSchema.ORDERS), DocumentKeys.order(orderId));
-                JsonObject order = gr.contentAs(JsonObject.class);
-                order.put("order_status", newStatus);
-                ctx.replace(gr, order);
-            });
-        } catch (Exception e) {
-            throw new SwingBenchException(e);
-        }
+        throw new SwingBenchException("No orders awaiting processing");
     }
 }

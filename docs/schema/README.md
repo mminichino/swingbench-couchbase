@@ -2,23 +2,22 @@
 
 ## Layout
 
-One bucket (default `swingbench`), one scope per benchmark, one collection per Swingbench table.
+One bucket (default `swingbench`), one scope per benchmark. OLTP collections follow the transaction access path. OLAP collections stay one document per source row. The table-by-table comparison is in [differences](../differences/README.md).
 
 | Benchmark | Scope | Collections |
 |-----------|-------|-------------|
-| SOE 2.0 | `soe` | `customers`, `addresses`, `card_details`, `orders`, `order_items`, `inventories`, `product_information`, `product_descriptions`, `warehouses`, `orderentry_metadata`, … |
-| TPC-C | `tpcc` | `warehouse`, `district`, `customer`, `history`, `orders`, `new_order`, `order_line`, `item`, `stock`, … |
-| Sales History | `sh` | Mirror SH tables |
-| TPC-DS | `tpcds` | Mirror TPC-DS like tables |
-| TPC-H | `tpch` | Mirror TPC-H like tables |
-
-Exact collection lists mirror the Swingbench table sets for each benchmark (see workload docs under `docs/workloads/`).
+| SOE 2.0 | `soe` | `customers` (addresses and cards embedded), `orders` (line items embedded), `inventories`, `product_information`, `product_descriptions`, `categories`, `warehouses`, `logon`, `orderentry_metadata`, `counters` |
+| TPC-C | `tpcc` | `warehouse`, `district`, `customer`, `customer_by_name`, `history`, `orders` (lines embedded), `new_order` (one head document per district), `item`, `stock`, `metadata` |
+| Sales History | `sh` | One collection per SH table |
+| TPC-DS | `tpcds` | One collection per TPC-DS-like table |
+| TPC-H | `tpch` | One collection per TPC-H-like table |
 
 ## Document shape
 
-- Normalized: one document ≈ one row.
-- Field names: snake_case aligned with Oracle column names where practical (SQL++ friendliness).
-- Types: numbers/strings/booleans; dates as ISO-8601 strings or epoch as chosen consistently per workload (documented in workload READMEs).
+- OLTP: embed data that a transaction reads and writes together. Keep a separate document when many transactions update the same row, or when the child set is unbounded.
+- OLAP: one document per source row so analytics statements return the same rows.
+- Field names: snake_case aligned with Oracle column names where practical.
+- Types: numbers/strings/booleans; dates as ISO-8601 strings.
 
 ## Document keys
 
@@ -28,9 +27,13 @@ Prefer deterministic keys from natural/primary keys so KV paths work without a q
 |---------|-------------|
 | SOE customer | `customer::{customer_id}` |
 | SOE order | `order::{order_id}` |
-| TPC-C warehouse | `warehouse::{w_id}` |
-| TPC-C district | `district::{w_id}::{d_id}` |
-| TPC-C customer | `customer::{w_id}::{d_id}::{c_id}` |
+| SOE inventory | `inventory::{product_id}::{warehouse_id}` |
+| SOE category | `category::{category_id}` |
+| TPC-C warehouse | `wh::{w_id}` |
+| TPC-C district | `d::{w_id}::{d_id}` |
+| TPC-C customer | `c::{w_id}::{d_id}::{c_id}` |
+| TPC-C order | `o::{w_id}::{d_id}::{o_id}` |
+| TPC-C new-order head | `noh::{w_id}::{d_id}` |
 
 Composite Oracle PKs become composite key segments.
 
@@ -38,8 +41,9 @@ Composite Oracle PKs become composite key segments.
 
 Oracle `SEQUENCE` objects map to:
 
-- Couchbase **binary counters** (or counter documents) for monotonic IDs used by wizards and transactions, or
-- Pre-assigned ID ranges during parallel data generation (wizard threads), matching Swingbench scale generation patterns.
+- Sharded counter documents for SOE customer, address, card, and order ids. Loaded ids stay dense. Ids created during a run start after the loaded maximum.
+- Client-generated ids for SOE logons written by a transaction and for TPC-C history rows.
+- Pre-assigned id ranges during data generation.
 
 ## Indexes
 

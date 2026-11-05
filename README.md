@@ -39,7 +39,7 @@ Requires JDK 21+.
 | Single-doc writes | KV + CAS/retry |
 | Multi-doc writes | Couchbase SDK transactions |
 | Durability | Lowest practical (`NONE`) while ensuring the Swingbench operation succeeds |
-| Data model | Normalized collections (1:1 with Swingbench tables) |
+| Data model | OLTP documents follow the transaction access path. OLAP stays one document per source row. See [docs/differences/README.md](docs/differences/README.md) |
 | Defaults | Bucket `swingbench`; scopes `soe`, `tpcc`, `sh`, `tpcds`, `tpch` |
 | SOE schema | Version **2.0** |
 | Server logic | Prefer **client SQL++**; JS UDFs **only** when logic is not natural in SQL++ |
@@ -64,6 +64,7 @@ Requires JDK 21+.
 | [docs/architecture/README.md](docs/architecture/README.md) | Components, data flow, scope boundaries |
 | [docs/connection/README.md](docs/connection/README.md) | Cluster connect, TLS, bucket create vs existing, Magma |
 | [docs/schema/README.md](docs/schema/README.md) | Bucket/scope/collection mapping, keys, counters |
+| [docs/differences/README.md](docs/differences/README.md) | Oracle tables versus the Couchbase documents used by each workload |
 | [docs/workloads/soe/README.md](docs/workloads/soe/README.md) | Order Entry port decisions |
 | [docs/workloads/tpcc/README.md](docs/workloads/tpcc/README.md) | TPC-C port decisions |
 | [docs/workloads/analytics/README.md](docs/workloads/analytics/README.md) | SH / TPC-DS / TPC-H on CBAS |

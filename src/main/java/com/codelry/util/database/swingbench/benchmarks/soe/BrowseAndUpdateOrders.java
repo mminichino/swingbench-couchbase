@@ -3,10 +3,11 @@ package com.codelry.util.database.swingbench.benchmarks.soe;
 import com.codelry.util.database.swingbench.connection.CouchbaseSession;
 import com.codelry.util.database.swingbench.framework.RandomGenerator;
 import com.codelry.util.database.swingbench.framework.SwingBenchException;
+import com.codelry.util.database.swingbench.keys.CasUpdate;
 import com.codelry.util.database.swingbench.keys.DocumentKeys;
 import com.couchbase.client.java.Scope;
+import com.couchbase.client.java.json.JsonArray;
 import com.couchbase.client.java.json.JsonObject;
-import com.couchbase.client.java.transactions.TransactionGetResult;
 
 import java.util.List;
 import java.util.Map;
@@ -23,45 +24,40 @@ public class BrowseAndUpdateOrders extends OrderEntryProcess {
         Scope scope = soeScope(params);
         long custId = RandomGenerator.randomLong(MIN_CUSTID, MAX_CUSTID);
         logon(scope, custId);
-        getCustomerDetails(scope, custId);
-        getAddressDetails(session, scope, custId);
+        JsonObject customer = readCustomer(scope, custId);
+        getAddressDetails(customer);
         List<Long> orders = getOrdersByCustomer(session, scope, custId);
         if (orders.isEmpty()) {
             return;
         }
         long orderId = RandomGenerator.pick(orders);
-        String q = "SELECT line_item_id, unit_price FROM `" + session.connectionConfig().bucket
-                + "`.`" + scope.name() + "`.`" + SoeSchema.ORDER_ITEMS
-                + "` WHERE order_id = $oid LIMIT 4";
-        List<JsonObject> items = session.cluster().reactive().query(q, CouchbaseSession.queryOptions()
-                        .parameters(JsonObject.create().put("oid", orderId)))
-                .flatMapMany(r -> r.rowsAsObject())
-                .collectList()
-                .block();
+        JsonObject order = scope.collection(SoeSchema.ORDERS).get(DocumentKeys.order(orderId)).contentAsObject();
+        JsonArray items = order.getArray("items");
         if (items == null || items.isEmpty()) {
             return;
         }
-        JsonObject first = items.get(0);
+        JsonObject first = items.getObject(0);
         int lineId = first.getInt("line_item_id") == null ? 0 : first.getInt("line_item_id");
         double unitPrice = first.getNumber("unit_price") == null ? 0 : first.getNumber("unit_price").doubleValue();
 
         try {
-            session.cluster().transactions().run(ctx -> {
-                TransactionGetResult itemGr = ctx.get(scope.collection(SoeSchema.ORDER_ITEMS),
-                        DocumentKeys.orderItem(orderId, lineId));
-                JsonObject item = itemGr.contentAs(JsonObject.class);
-                int qty = item.getInt("quantity") == null ? 0 : item.getInt("quantity");
-                item.put("quantity", qty + 1);
-                ctx.replace(itemGr, item);
-
-                // Intended Swingbench behavior (upstream missed execute on this update)
-                TransactionGetResult ordGr = ctx.get(scope.collection(SoeSchema.ORDERS),
-                        DocumentKeys.order(orderId));
-                JsonObject order = ordGr.contentAs(JsonObject.class);
-                double total = order.getNumber("order_total") == null ? 0
-                        : order.getNumber("order_total").doubleValue();
-                order.put("order_total", total + unitPrice);
-                ctx.replace(ordGr, order);
+            CasUpdate.update(scope.collection(SoeSchema.ORDERS), DocumentKeys.order(orderId), current -> {
+                JsonArray lines = current.getArray("items");
+                if (lines == null) {
+                    return;
+                }
+                for (int i = 0; i < lines.size(); i++) {
+                    JsonObject line = lines.getObject(i);
+                    int id = line.getInt("line_item_id") == null ? 0 : line.getInt("line_item_id");
+                    if (id == lineId) {
+                        int qty = line.getInt("quantity") == null ? 0 : line.getInt("quantity");
+                        line.put("quantity", qty + 1);
+                        break;
+                    }
+                }
+                double total = current.getNumber("order_total") == null ? 0
+                        : current.getNumber("order_total").doubleValue();
+                current.put("order_total", total + unitPrice);
             });
         } catch (Exception e) {
             throw new SwingBenchException(e);

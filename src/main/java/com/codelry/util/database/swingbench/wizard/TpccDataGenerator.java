@@ -4,19 +4,17 @@ import com.codelry.util.database.swingbench.benchmarks.tpcc.TpccSchema;
 import com.codelry.util.database.swingbench.connection.CouchbaseSession;
 import com.codelry.util.database.swingbench.framework.RandomGenerator;
 import com.codelry.util.database.swingbench.keys.DocumentKeys;
-import com.couchbase.client.core.error.IndexExistsException;
 import com.couchbase.client.java.Collection;
 import com.couchbase.client.java.Scope;
+import com.couchbase.client.java.json.JsonArray;
 import com.couchbase.client.java.json.JsonObject;
-import com.couchbase.client.java.manager.query.CreatePrimaryQueryIndexOptions;
-import com.couchbase.client.java.manager.query.CreateQueryIndexOptions;
-import com.couchbase.client.java.manager.query.QueryIndexManager;
 
-import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import reactor.core.publisher.Flux;
 
@@ -51,13 +49,13 @@ public final class TpccDataGenerator {
     public void run() throws Exception {
         session.ensureScopeAndCollections(scopeName, TpccSchema.COLLECTIONS);
         Scope scope = session.scope(scopeName);
-        System.out.println("Creating indexes...");
-        createIndexes();
+        System.out.println("Transactions use key-value access; no secondary indexes.");
         System.out.printf("Generating TPC-C warehouses=%d items=%d customers/district=%d kvConcurrency=%d%n",
                 warehouses, itemCount, customersPerDistrict, kv.concurrency());
 
         loadItems(scope);
         loadWarehousesAndStock(scope);
+        writeMetadata(scope);
         System.out.println("TPC-C generation complete.");
     }
 
@@ -81,7 +79,7 @@ public final class TpccDataGenerator {
         Collection stock = scope.collection(TpccSchema.STOCK);
         Collection orders = scope.collection(TpccSchema.ORDERS);
         Collection newOrder = scope.collection(TpccSchema.NEW_ORDER);
-        Collection orderLine = scope.collection(TpccSchema.ORDER_LINE);
+        Collection names = scope.collection(TpccSchema.CUSTOMER_BY_NAME);
 
         kv.upsertFlux(Flux.range(1, warehouses).concatMap(wId -> {
             List<KvBatchUpserter.Doc> docs = new ArrayList<>();
@@ -111,13 +109,19 @@ public final class TpccDataGenerator {
                         .put("d_ytd", 0.0)
                         .put("d_next_o_id", seededOrders + 1)));
 
+                Map<String, List<JsonObject>> byLast = new HashMap<>();
                 for (int c = 1; c <= customersPerDistrict; c++) {
                     String last = randomLast(c);
-                    docs.add(KvBatchUpserter.doc(cust, DocumentKeys.tpccCustomer(wId, d, c), JsonObject.create()
+                    String first = "First" + c;
+                    int lastOrder = 0;
+                    for (int o = c; o <= seededOrders; o += customersPerDistrict) {
+                        lastOrder = o;
+                    }
+                    JsonObject customer = JsonObject.create()
                             .put("c_id", c)
                             .put("c_d_id", d)
                             .put("c_w_id", wId)
-                            .put("c_first", "First" + c)
+                            .put("c_first", first)
                             .put("c_middle", "OE")
                             .put("c_last", last)
                             .put("c_street_1", "Street1")
@@ -134,12 +138,48 @@ public final class TpccDataGenerator {
                             .put("c_ytd_payment", 10.0)
                             .put("c_payment_cnt", 1)
                             .put("c_delivery_cnt", 0)
-                            .put("c_data", "customer-data-" + c)));
+                            .put("c_data", "customer-data-" + c);
+                    if (lastOrder > 0) {
+                        customer.put("c_last_o_id", lastOrder);
+                    }
+                    docs.add(KvBatchUpserter.doc(cust, DocumentKeys.tpccCustomer(wId, d, c), customer));
+                    byLast.computeIfAbsent(last, key -> new ArrayList<>()).add(JsonObject.create()
+                            .put("c_id", c)
+                            .put("c_first", first));
                 }
+                for (Map.Entry<String, List<JsonObject>> entry : byLast.entrySet()) {
+                    entry.getValue().sort(Comparator.comparing(row -> row.getString("c_first")));
+                    JsonArray matches = JsonArray.create();
+                    for (JsonObject row : entry.getValue()) {
+                        matches.add(row);
+                    }
+                    docs.add(KvBatchUpserter.doc(names, DocumentKeys.tpccCustomerName(wId, d, entry.getKey()),
+                            JsonObject.create().put("customers", matches)));
+                }
+
+                int oldestNew = Math.max(1, seededOrders - 4);
+                docs.add(KvBatchUpserter.doc(newOrder, DocumentKeys.tpccNewOrderHead(wId, d), JsonObject.create()
+                        .put("oldest", oldestNew)
+                        .put("next", seededOrders + 1)));
 
                 for (int o = 1; o <= seededOrders; o++) {
                     int cId = ((o - 1) % customersPerDistrict) + 1;
                     int olCnt = 5;
+                    JsonArray lines = JsonArray.create();
+                    for (int ol = 1; ol <= olCnt; ol++) {
+                        int iId = RandomGenerator.randomInteger(1, itemCount);
+                        lines.add(JsonObject.create()
+                                .put("ol_o_id", o)
+                                .put("ol_d_id", d)
+                                .put("ol_w_id", wId)
+                                .put("ol_number", ol)
+                                .put("ol_i_id", iId)
+                                .put("ol_supply_w_id", wId)
+                                .putNull("ol_delivery_d")
+                                .put("ol_quantity", 1)
+                                .put("ol_amount", 10.0)
+                                .put("ol_dist_info", "dist"));
+                    }
                     docs.add(KvBatchUpserter.doc(orders, DocumentKeys.tpccOrder(wId, d, o), JsonObject.create()
                             .put("o_id", o)
                             .put("o_d_id", d)
@@ -148,28 +188,8 @@ public final class TpccDataGenerator {
                             .put("o_entry_d", Instant.now().toString())
                             .putNull("o_carrier_id")
                             .put("o_ol_cnt", olCnt)
-                            .put("o_all_local", 1)));
-                    if (o > seededOrders - 5) {
-                        docs.add(KvBatchUpserter.doc(newOrder, DocumentKeys.tpccNewOrder(wId, d, o), JsonObject.create()
-                                .put("no_o_id", o)
-                                .put("no_d_id", d)
-                                .put("no_w_id", wId)));
-                    }
-                    for (int ol = 1; ol <= olCnt; ol++) {
-                        int iId = RandomGenerator.randomInteger(1, itemCount);
-                        docs.add(KvBatchUpserter.doc(orderLine, DocumentKeys.tpccOrderLine(wId, d, o, ol),
-                                JsonObject.create()
-                                        .put("ol_o_id", o)
-                                        .put("ol_d_id", d)
-                                        .put("ol_w_id", wId)
-                                        .put("ol_number", ol)
-                                        .put("ol_i_id", iId)
-                                        .put("ol_supply_w_id", wId)
-                                        .putNull("ol_delivery_d")
-                                        .put("ol_quantity", 1)
-                                        .put("ol_amount", 10.0)
-                                        .put("ol_dist_info", "dist")));
-                    }
+                            .put("o_all_local", 1)
+                            .put("o_lines", lines)));
                 }
             }
 
@@ -197,32 +217,11 @@ public final class TpccDataGenerator {
         return s[n / 100] + s[(n / 10) % 10] + s[n % 10];
     }
 
-    private void createIndexes() {
-        QueryIndexManager idx = session.cluster().queryIndexes();
-        String bucket = session.connectionConfig().bucket;
-        for (String coll : TpccSchema.COLLECTIONS) {
-            try {
-                idx.createPrimaryIndex(bucket, CreatePrimaryQueryIndexOptions.createPrimaryQueryIndexOptions()
-                        .scopeName(scopeName).collectionName(coll).ignoreIfExists(true)
-                        .timeout(Duration.ofSeconds(120)));
-            } catch (IndexExistsException ignored) {
-            }
-        }
-        create(idx, bucket, TpccSchema.CUSTOMER, "idx_tpcc_cust_last", "c_w_id", "c_d_id", "c_last", "c_first");
-        create(idx, bucket, TpccSchema.ORDERS, "idx_tpcc_ord_cust", "o_w_id", "o_d_id", "o_c_id", "o_id");
-        create(idx, bucket, TpccSchema.NEW_ORDER, "idx_tpcc_no", "no_w_id", "no_d_id", "no_o_id");
-        create(idx, bucket, TpccSchema.ORDER_LINE, "idx_tpcc_ol", "ol_w_id", "ol_d_id", "ol_o_id", "ol_number");
-        create(idx, bucket, TpccSchema.STOCK, "idx_tpcc_stock_qty", "s_w_id", "s_quantity", "s_i_id");
-    }
-
-    private void create(QueryIndexManager idx, String bucket, String coll, String name, String... fields) {
-        try {
-            idx.createIndex(bucket, name, Arrays.asList(fields),
-                    CreateQueryIndexOptions.createQueryIndexOptions()
-                            .scopeName(scopeName).collectionName(coll).ignoreIfExists(true)
-                            .timeout(Duration.ofSeconds(120)));
-        } catch (Exception e) {
-            System.err.println("Index " + name + ": " + e.getMessage());
-        }
+    private void writeMetadata(Scope scope) {
+        Collection meta = scope.collection(TpccSchema.METADATA);
+        kv.upsertAll(List.of(KvBatchUpserter.doc(meta, DocumentKeys.tpccMetadata(), JsonObject.create()
+                .put("warehouses", warehouses)
+                .put("customers_per_district", customersPerDistrict)
+                .put("items", itemCount))));
     }
 }

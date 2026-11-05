@@ -22,12 +22,12 @@ Aligned with Swingbench SOE client config:
 
 | Id | Short | Notes |
 |----|-------|-------|
-| Customer Registration | NCR | Multi-doc → SDK transaction |
-| Update Customer Details | UCD | KV+CAS and/or SQL++ |
-| Browse Products | BP | SQL++ / KV reads |
-| Order Products | OP | Multi-doc → SDK transaction |
-| Process Orders | PO | Multi-doc → SDK transaction |
-| Browse Orders | BO | SQL++ + conditional updates |
+| Customer Registration | NCR | One customer document insert (address and card embedded) |
+| Update Customer Details | UCD | Name lookup, then KV+CAS on the customer document |
+| Browse Products | BP | KV get by product id |
+| Order Products | OP | Category KV read, then an SDK transaction for the order document and inventory |
+| Process Orders | PO | KV+CAS on one open order in the loaded id range |
+| Browse Orders | BO | Orders-by-customer lookup, then KV+CAS on the order document |
 | Sales Rep Query | SQ | SQL++ (often disabled by default weight) |
 | Warehouse Query | WQ | SQL++ |
 | Warehouse Activity Query | WA | SQL++ |
@@ -44,4 +44,5 @@ Aligned with Swingbench SOE client config:
 
 - Scale factor and thread count defaults aligned with Swingbench `oewizard` where possible.
 - Magma bucket when creating.
-- Data generation → indexes → validation (`sbutil`-compatible checks).
+- Collections, then secondary indexes, then data load, then validation (`sbutil`-compatible checks).
+- Document layout: [differences](../../differences/README.md).

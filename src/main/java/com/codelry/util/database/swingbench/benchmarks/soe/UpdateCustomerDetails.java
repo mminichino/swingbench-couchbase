@@ -3,12 +3,13 @@ package com.codelry.util.database.swingbench.benchmarks.soe;
 import com.codelry.util.database.swingbench.connection.CouchbaseSession;
 import com.codelry.util.database.swingbench.framework.RandomGenerator;
 import com.codelry.util.database.swingbench.framework.SwingBenchException;
+import com.codelry.util.database.swingbench.keys.CasUpdate;
 import com.codelry.util.database.swingbench.keys.Counters;
 import com.codelry.util.database.swingbench.keys.DocumentKeys;
 import com.codelry.util.database.swingbench.util.SeedData;
 import com.couchbase.client.java.Scope;
+import com.couchbase.client.java.json.JsonArray;
 import com.couchbase.client.java.json.JsonObject;
-import com.couchbase.client.java.transactions.TransactionGetResult;
 
 import java.time.Instant;
 import java.util.List;
@@ -49,26 +50,26 @@ public class UpdateCustomerDetails extends OrderEntryProcess {
         long custId = matches.get(0);
         long addressId = counters(scope).next(Counters.ADDRESS_SEQ);
         Instant now = Instant.now();
+        JsonObject address = JsonObject.create()
+                .put("address_id", addressId)
+                .put("customer_id", custId)
+                .put("date_created", now.toString())
+                .put("house_no_or_name", String.valueOf(RandomGenerator.randomInteger(1, HOUSE_NO_RANGE)))
+                .put("street_name", "Street Name")
+                .put("town", RandomGenerator.pick(towns))
+                .put("county", RandomGenerator.pick(counties))
+                .put("country", RandomGenerator.pick(countries))
+                .put("post_code", "Postcode")
+                .putNull("zip_code");
         try {
-            session.cluster().transactions().run(ctx -> {
-                JsonObject address = JsonObject.create()
-                        .put("address_id", addressId)
-                        .put("customer_id", custId)
-                        .put("date_created", now.toString())
-                        .put("house_no_or_name", String.valueOf(RandomGenerator.randomInteger(1, HOUSE_NO_RANGE)))
-                        .put("street_name", "Street Name")
-                        .put("town", RandomGenerator.pick(towns))
-                        .put("county", RandomGenerator.pick(counties))
-                        .put("country", RandomGenerator.pick(countries))
-                        .put("post_code", "Postcode")
-                        .putNull("zip_code");
-                ctx.insert(scope.collection(SoeSchema.ADDRESSES), DocumentKeys.address(addressId), address);
-
-                TransactionGetResult gr = ctx.get(scope.collection(SoeSchema.CUSTOMERS),
-                        DocumentKeys.customer(custId));
-                JsonObject cust = gr.contentAs(JsonObject.class);
+            CasUpdate.update(scope.collection(SoeSchema.CUSTOMERS), DocumentKeys.customer(custId), cust -> {
+                JsonArray addresses = cust.getArray("addresses");
+                if (addresses == null) {
+                    addresses = JsonArray.create();
+                    cust.put("addresses", addresses);
+                }
+                addresses.add(address);
                 cust.put("preferred_address", addressId);
-                ctx.replace(gr, cust);
             });
         } catch (Exception e) {
             throw new SwingBenchException(e);

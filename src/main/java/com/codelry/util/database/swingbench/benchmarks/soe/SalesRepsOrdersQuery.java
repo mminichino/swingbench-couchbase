@@ -19,12 +19,10 @@ public class SalesRepsOrdersQuery extends OrderEntryProcess {
         Scope scope = soeScope(params);
         int salesRepId = RandomGenerator.randomInteger(1, 1000);
         String bucket = session.connectionConfig().bucket;
-        String q = "SELECT o.order_total, o.sales_rep_id, o.order_date, c.cust_first_name, c.cust_last_name "
-                + "FROM `" + bucket + "`.`" + scope.name() + "`.`" + SoeSchema.ORDERS + "` o "
-                + "JOIN `" + bucket + "`.`" + scope.name() + "`.`" + SoeSchema.CUSTOMERS + "` c "
-                + "ON o.customer_id = c.customer_id "
-                + "WHERE o.sales_rep_id = $sid "
-                + "ORDER BY o.order_total DESC LIMIT 10";
+        String q = "SELECT order_total, sales_rep_id, order_date, cust_first_name, cust_last_name "
+                + "FROM `" + bucket + "`.`" + scope.name() + "`.`" + SoeSchema.ORDERS + "` "
+                + "WHERE sales_rep_id = $sid "
+                + "ORDER BY order_total DESC LIMIT 10";
         session.cluster().reactive().query(q, CouchbaseSession.queryOptions()
                         .parameters(JsonObject.create().put("sid", salesRepId)))
                 .flatMapMany(r -> r.rowsAsObject())

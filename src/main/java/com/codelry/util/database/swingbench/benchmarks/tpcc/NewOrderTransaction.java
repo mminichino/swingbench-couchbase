@@ -5,6 +5,7 @@ import com.codelry.util.database.swingbench.framework.RandomGenerator;
 import com.codelry.util.database.swingbench.framework.SwingBenchException;
 import com.codelry.util.database.swingbench.keys.DocumentKeys;
 import com.couchbase.client.java.Scope;
+import com.couchbase.client.java.json.JsonArray;
 import com.couchbase.client.java.json.JsonObject;
 import com.couchbase.client.java.transactions.TransactionGetResult;
 
@@ -36,7 +37,17 @@ public class NewOrderTransaction extends TPCTransaction {
                         DocumentKeys.tpccDistrict(wId, dId));
                 JsonObject district = dGr.contentAs(JsonObject.class);
                 double dTax = num(district, "d_tax");
-                int nextOId = district.getInt("d_next_o_id") == null ? 1 : district.getInt("d_next_o_id");
+
+                TransactionGetResult headGr = ctx.get(scope.collection(TpccSchema.NEW_ORDER),
+                        DocumentKeys.tpccNewOrderHead(wId, dId));
+                JsonObject head = headGr.contentAs(JsonObject.class);
+                int nextOId = head.getInt("next") == null ? 1 : head.getInt("next");
+                int oldest = head.getInt("oldest") == null ? nextOId : head.getInt("oldest");
+                head.put("next", nextOId + 1);
+                if (oldest >= nextOId) {
+                    head.put("oldest", nextOId);
+                }
+                ctx.replace(headGr, head);
                 district.put("d_next_o_id", nextOId + 1);
                 ctx.replace(dGr, district);
 
@@ -44,28 +55,12 @@ public class NewOrderTransaction extends TPCTransaction {
                         DocumentKeys.tpccCustomer(wId, dId, cId));
                 JsonObject customer = cGr.contentAs(JsonObject.class);
                 double cDiscount = num(customer, "c_discount");
+                customer.put("c_last_o_id", nextOId);
+                ctx.replace(cGr, customer);
 
                 Instant now = Instant.now();
-                int allLocal = 1;
-                JsonObject order = JsonObject.create()
-                        .put("o_id", nextOId)
-                        .put("o_d_id", dId)
-                        .put("o_w_id", wId)
-                        .put("o_c_id", cId)
-                        .put("o_entry_d", now.toString())
-                        .putNull("o_carrier_id")
-                        .put("o_ol_cnt", olCnt)
-                        .put("o_all_local", allLocal);
-                ctx.insert(scope.collection(TpccSchema.ORDERS),
-                        DocumentKeys.tpccOrder(wId, dId, nextOId), order);
-
-                JsonObject no = JsonObject.create()
-                        .put("no_o_id", nextOId)
-                        .put("no_d_id", dId)
-                        .put("no_w_id", wId);
-                ctx.insert(scope.collection(TpccSchema.NEW_ORDER),
-                        DocumentKeys.tpccNewOrder(wId, dId, nextOId), no);
-
+                int[] allLocal = {1};
+                JsonArray lines = JsonArray.create();
                 for (int ol = 1; ol <= olCnt; ol++) {
                     int iId = RandomGenerator.randomInteger(1, maxItemId);
                     int supplyWId = wId;
@@ -74,7 +69,7 @@ public class NewOrderTransaction extends TPCTransaction {
                         if (supplyWId == wId) {
                             supplyWId = (wId % maxWarehouseCount) + 1;
                         }
-                        order.put("o_all_local", 0);
+                        allLocal[0] = 0;
                     }
                     int qty = RandomGenerator.randomInteger(1, 10);
 
@@ -102,7 +97,7 @@ public class NewOrderTransaction extends TPCTransaction {
                         distInfo = "dist";
                     }
                     double olAmount = qty * iPrice;
-                    JsonObject olDoc = JsonObject.create()
+                    lines.add(JsonObject.create()
                             .put("ol_o_id", nextOId)
                             .put("ol_d_id", dId)
                             .put("ol_w_id", wId)
@@ -112,16 +107,26 @@ public class NewOrderTransaction extends TPCTransaction {
                             .putNull("ol_delivery_d")
                             .put("ol_quantity", qty)
                             .put("ol_amount", olAmount)
-                            .put("ol_dist_info", distInfo);
-                    ctx.insert(scope.collection(TpccSchema.ORDER_LINE),
-                            DocumentKeys.tpccOrderLine(wId, dId, nextOId, ol), olDoc);
+                            .put("ol_dist_info", distInfo));
 
-                    // touch taxes/discount to keep similar work
                     double ignored = olAmount * (1 + wTax + dTax) * (1 - cDiscount);
                     if (ignored < 0) {
                         throw new IllegalStateException("negative amount");
                     }
                 }
+
+                JsonObject order = JsonObject.create()
+                        .put("o_id", nextOId)
+                        .put("o_d_id", dId)
+                        .put("o_w_id", wId)
+                        .put("o_c_id", cId)
+                        .put("o_entry_d", now.toString())
+                        .putNull("o_carrier_id")
+                        .put("o_ol_cnt", lines.size())
+                        .put("o_all_local", allLocal[0])
+                        .put("o_lines", lines);
+                ctx.insert(scope.collection(TpccSchema.ORDERS),
+                        DocumentKeys.tpccOrder(wId, dId, nextOId), order);
             });
         } catch (Exception e) {
             throw new SwingBenchException(e);

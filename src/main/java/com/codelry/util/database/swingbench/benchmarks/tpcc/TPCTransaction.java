@@ -3,9 +3,11 @@ package com.codelry.util.database.swingbench.benchmarks.tpcc;
 import com.codelry.util.database.swingbench.connection.CouchbaseSession;
 import com.codelry.util.database.swingbench.framework.SwingBenchException;
 import com.codelry.util.database.swingbench.framework.SwingBenchTask;
+import com.codelry.util.database.swingbench.keys.DocumentKeys;
+import com.couchbase.client.core.error.DocumentNotFoundException;
 import com.couchbase.client.java.Scope;
+import com.couchbase.client.java.json.JsonArray;
 import com.couchbase.client.java.json.JsonObject;
-import com.couchbase.client.java.query.QueryScanConsistency;
 
 import java.util.Map;
 
@@ -37,33 +39,18 @@ public abstract class TPCTransaction extends SwingBenchTask {
                 return;
             }
             try {
-                CouchbaseSession session = session(params);
                 Scope scope = tpccScope(params);
-                String q = "SELECT COUNT(1) AS c FROM `" + session.connectionConfig().bucket + "`.`"
-                        + scope.name() + "`.`" + TpccSchema.WAREHOUSE + "`";
-                JsonObject row = session.cluster().query(q, CouchbaseSession.queryOptions()
-                                .scanConsistency(QueryScanConsistency.REQUEST_PLUS))
-                        .rowsAsObject().get(0);
-                Number c = row.getNumber("c");
-                maxWarehouseCount = Math.max(1, c == null ? 1 : c.intValue());
-
-                String cq = "SELECT MAX(c_id) AS mx FROM `" + session.connectionConfig().bucket + "`.`"
-                        + scope.name() + "`.`" + TpccSchema.CUSTOMER + "`";
-                JsonObject crow = session.cluster().query(cq, CouchbaseSession.queryOptions()
-                                .scanConsistency(QueryScanConsistency.REQUEST_PLUS))
-                        .rowsAsObject().get(0);
-                Number mx = crow.getNumber("mx");
-                maxCustomerId = Math.max(1, mx == null ? TpccSchema.CUSTOMERS_PER_DISTRICT : mx.intValue());
-
-                String iq = "SELECT MAX(i_id) AS mx FROM `" + session.connectionConfig().bucket + "`.`"
-                        + scope.name() + "`.`" + TpccSchema.ITEM + "`";
-                JsonObject irow = session.cluster().query(iq, CouchbaseSession.queryOptions()
-                                .scanConsistency(QueryScanConsistency.REQUEST_PLUS))
-                        .rowsAsObject().get(0);
-                Number imx = irow.getNumber("mx");
-                maxItemId = Math.max(1, imx == null ? 1000 : imx.intValue());
+                JsonObject meta = scope.collection(TpccSchema.METADATA)
+                        .get(DocumentKeys.tpccMetadata()).contentAsObject();
+                Number warehouses = meta.getNumber("warehouses");
+                Number customers = meta.getNumber("customers_per_district");
+                Number items = meta.getNumber("items");
+                maxWarehouseCount = Math.max(1, warehouses == null ? 1 : warehouses.intValue());
+                maxCustomerId = Math.max(1, customers == null
+                        ? TpccSchema.CUSTOMERS_PER_DISTRICT : customers.intValue());
+                maxItemId = Math.max(1, items == null ? 1000 : items.intValue());
             } catch (Exception e) {
-                throw new SwingBenchException("Unable to count warehouses", e);
+                throw new SwingBenchException("TPC-C metadata is missing. Reload with tpccwizard.", e);
             }
         }
     }
@@ -71,6 +58,22 @@ public abstract class TPCTransaction extends SwingBenchTask {
     protected static String randomLastName(int num) {
         int n = Math.floorMod(num, 1000);
         return SYLLABLES[n / 100] + SYLLABLES[(n / 10) % 10] + SYLLABLES[n % 10];
+    }
+
+    /** Middle customer for a last name, matching the TPC-C non-uniform name lookup. */
+    protected static int customerByLastName(Scope scope, int wId, int dId, String last, int fallback) {
+        try {
+            JsonArray matches = scope.collection(TpccSchema.CUSTOMER_BY_NAME)
+                    .get(DocumentKeys.tpccCustomerName(wId, dId, last))
+                    .contentAsObject()
+                    .getArray("customers");
+            if (matches == null || matches.isEmpty()) {
+                return fallback;
+            }
+            return matches.getObject((matches.size() - 1) / 2).getInt("c_id");
+        } catch (DocumentNotFoundException e) {
+            return fallback;
+        }
     }
 
     protected static int clampInt(int v, int min, int max) {

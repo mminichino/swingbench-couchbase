@@ -45,6 +45,14 @@ public final class DocumentKeys {
         return "logon::" + id;
     }
 
+    public static String newLogon() {
+        return "logon::" + java.util.UUID.randomUUID();
+    }
+
+    public static String category(int id) {
+        return "category::" + id;
+    }
+
     public static String metadata(String key) {
         return "metadata::" + key;
     }
@@ -76,6 +84,19 @@ public final class DocumentKeys {
 
     public static String tpccNewOrder(int wId, int dId, int oId) {
         return "no::" + wId + "::" + dId + "::" + oId;
+    }
+
+    /** One document per district: oldest undelivered order id and the next order id. */
+    public static String tpccNewOrderHead(int wId, int dId) {
+        return "noh::" + wId + "::" + dId;
+    }
+
+    public static String tpccCustomerName(int wId, int dId, String last) {
+        return "cn::" + wId + "::" + dId + "::" + last;
+    }
+
+    public static String tpccMetadata() {
+        return "meta::tpcc";
     }
 
     public static String tpccOrderLine(int wId, int dId, int oId, int olNumber) {

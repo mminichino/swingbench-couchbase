@@ -70,7 +70,7 @@ public final class SoeLoadReport {
         ConsoleStyle.println("Valid Indexes : " + quote(indexes));
         ConsoleStyle.println("Valid Counters : " + quoteUpper(List.of(
                 Counters.CUSTOMER_SEQ, Counters.ADDRESS_SEQ, Counters.CARD_SEQ,
-                Counters.ORDERS_SEQ, Counters.LOGON_SEQ)));
+                Counters.ORDERS_SEQ)));
         ConsoleStyle.println(ConsoleStyle.boldGreen("Schema Created"));
     }
 
