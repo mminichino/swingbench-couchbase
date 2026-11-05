@@ -6,7 +6,6 @@ import com.codelry.util.database.swingbench.framework.SwingBenchException;
 import com.codelry.util.database.swingbench.keys.DocumentKeys;
 import com.couchbase.client.java.Scope;
 import com.couchbase.client.java.json.JsonObject;
-import com.couchbase.client.java.query.QueryOptions;
 import com.couchbase.client.java.transactions.TransactionGetResult;
 
 import java.time.Instant;
@@ -33,7 +32,7 @@ public class DeliveryTransaction extends TPCTransaction {
                     String q = "SELECT no_o_id FROM `" + session.connectionConfig().bucket + "`.`"
                             + scope.name() + "`.`" + TpccSchema.NEW_ORDER
                             + "` WHERE no_w_id=$w AND no_d_id=$d ORDER BY no_o_id LIMIT 1";
-                    List<JsonObject> rows = session.cluster().query(q, QueryOptions.queryOptions()
+                    List<JsonObject> rows = session.cluster().query(q, CouchbaseSession.queryOptions()
                                     .parameters(JsonObject.create().put("w", wId).put("d", dId)))
                             .rowsAsObject();
                     if (rows.isEmpty()) {

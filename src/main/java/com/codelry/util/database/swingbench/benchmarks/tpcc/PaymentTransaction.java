@@ -6,7 +6,6 @@ import com.codelry.util.database.swingbench.framework.SwingBenchException;
 import com.codelry.util.database.swingbench.keys.DocumentKeys;
 import com.couchbase.client.java.Scope;
 import com.couchbase.client.java.json.JsonObject;
-import com.couchbase.client.java.query.QueryOptions;
 import com.couchbase.client.java.transactions.TransactionGetResult;
 
 import java.time.Instant;
@@ -40,7 +39,7 @@ public class PaymentTransaction extends TPCTransaction {
             String q = "SELECT c_id FROM `" + session.connectionConfig().bucket + "`.`" + scope.name()
                     + "`.`" + TpccSchema.CUSTOMER + "` WHERE c_w_id=$w AND c_d_id=$d AND c_last=$last "
                     + "ORDER BY c_first";
-            List<JsonObject> rows = session.cluster().reactive().query(q, QueryOptions.queryOptions()
+            List<JsonObject> rows = session.cluster().reactive().query(q, CouchbaseSession.queryOptions()
                             .parameters(JsonObject.create().put("w", cWId).put("d", cDId).put("last", last)))
                     .flatMapMany(r -> r.rowsAsObject())
                     .collectList()

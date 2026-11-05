@@ -6,7 +6,6 @@ import com.codelry.util.database.swingbench.framework.SwingBenchException;
 import com.codelry.util.database.swingbench.keys.DocumentKeys;
 import com.couchbase.client.java.Scope;
 import com.couchbase.client.java.json.JsonObject;
-import com.couchbase.client.java.query.QueryOptions;
 import com.couchbase.client.java.transactions.TransactionGetResult;
 
 import java.util.List;
@@ -34,7 +33,7 @@ public class BrowseAndUpdateOrders extends OrderEntryProcess {
         String q = "SELECT line_item_id, unit_price FROM `" + session.connectionConfig().bucket
                 + "`.`" + scope.name() + "`.`" + SoeSchema.ORDER_ITEMS
                 + "` WHERE order_id = $oid LIMIT 4";
-        List<JsonObject> items = session.cluster().reactive().query(q, QueryOptions.queryOptions()
+        List<JsonObject> items = session.cluster().reactive().query(q, CouchbaseSession.queryOptions()
                         .parameters(JsonObject.create().put("oid", orderId)))
                 .flatMapMany(r -> r.rowsAsObject())
                 .collectList()

@@ -35,7 +35,8 @@ public final class SoeIndexes {
         // Functional lower() index via SQL++ for name lookups
         try {
             cluster.query("CREATE INDEX `idx_cust_name_lower` IF NOT EXISTS ON `" + bucket + "`.`" + scope
-                    + "`.`" + SoeSchema.CUSTOMERS + "`(LOWER(cust_last_name), LOWER(cust_first_name))");
+                    + "`.`" + SoeSchema.CUSTOMERS + "`(LOWER(cust_last_name), LOWER(cust_first_name))",
+                    CouchbaseSession.queryOptions());
         } catch (Exception e) {
             System.err.println("idx_cust_name_lower: " + e.getMessage());
         }

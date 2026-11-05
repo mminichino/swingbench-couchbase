@@ -5,8 +5,6 @@ import com.codelry.util.database.swingbench.framework.RandomGenerator;
 import com.codelry.util.database.swingbench.framework.SwingBenchException;
 import com.couchbase.client.java.Scope;
 import com.couchbase.client.java.json.JsonObject;
-import com.couchbase.client.java.query.QueryOptions;
-
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Map;
@@ -30,7 +28,7 @@ public class WarehouseActivityQuery extends OrderEntryProcess {
                 + "FROM `" + bucket + "`.`" + scope.name() + "`.`" + SoeSchema.ORDERS + "` "
                 + "WHERE warehouse_id = $wid AND order_date BETWEEN $start AND $end "
                 + "GROUP BY warehouse_id";
-        session.cluster().reactive().query(q, QueryOptions.queryOptions()
+        session.cluster().reactive().query(q, CouchbaseSession.queryOptions()
                         .parameters(JsonObject.create()
                                 .put("wid", warehouseId)
                                 .put("start", start.toString())

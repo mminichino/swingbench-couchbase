@@ -7,8 +7,6 @@ import com.codelry.util.database.swingbench.keys.DocumentKeys;
 import com.couchbase.client.java.Scope;
 import com.couchbase.client.java.json.JsonObject;
 import com.couchbase.client.java.kv.GetResult;
-import com.couchbase.client.java.query.QueryOptions;
-
 import java.util.Map;
 
 public class StockLevelTransaction extends TPCTransaction {
@@ -37,7 +35,7 @@ public class StockLevelTransaction extends TPCTransaction {
                 + "SELECT DISTINCT RAW ol.ol_i_id FROM `" + session.connectionConfig().bucket + "`.`"
                 + scope.name() + "`.`" + TpccSchema.ORDER_LINE
                 + "` ol WHERE ol.ol_w_id=$w AND ol.ol_d_id=$d AND ol.ol_o_id >= $low AND ol.ol_o_id < $high)";
-        session.cluster().reactive().query(q, QueryOptions.queryOptions()
+        session.cluster().reactive().query(q, CouchbaseSession.queryOptions()
                         .parameters(JsonObject.create()
                                 .put("w", wId).put("d", dId)
                                 .put("th", threshold).put("low", low).put("high", nextOId)))

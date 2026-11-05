@@ -11,7 +11,6 @@ import com.couchbase.client.java.Scope;
 import com.couchbase.client.java.json.JsonObject;
 import com.couchbase.client.java.kv.GetResult;
 import com.couchbase.client.java.kv.UpsertOptions;
-import com.couchbase.client.java.query.QueryOptions;
 import com.couchbase.client.java.query.QueryResult;
 import com.couchbase.client.java.query.QueryScanConsistency;
 
@@ -90,7 +89,7 @@ public abstract class OrderEntryProcess extends SwingBenchTask {
                     String sn = scope.name();
                     String q = "SELECT MIN(customer_id) AS mn, MAX(customer_id) AS mx FROM `"
                             + bucket + "`.`" + sn + "`.`" + SoeSchema.CUSTOMERS + "`";
-                    QueryResult rs = session.cluster().query(q, QueryOptions.queryOptions()
+                    QueryResult rs = session.cluster().query(q, CouchbaseSession.queryOptions()
                             .scanConsistency(QueryScanConsistency.REQUEST_PLUS));
                     if (!rs.rowsAsObject().isEmpty()) {
                         JsonObject row = rs.rowsAsObject().get(0);
@@ -115,7 +114,7 @@ public abstract class OrderEntryProcess extends SwingBenchTask {
             String q = "SELECT MIN(warehouse_id) AS mn, MAX(warehouse_id) AS mx FROM `"
                     + session.connectionConfig().bucket + "`.`" + scope.name() + "`.`"
                     + SoeSchema.WAREHOUSES + "`";
-            QueryResult rs = session.cluster().query(q, QueryOptions.queryOptions()
+            QueryResult rs = session.cluster().query(q, CouchbaseSession.queryOptions()
                     .scanConsistency(QueryScanConsistency.REQUEST_PLUS));
             if (!rs.rowsAsObject().isEmpty()) {
                 JsonObject row = rs.rowsAsObject().get(0);
@@ -151,7 +150,7 @@ public abstract class OrderEntryProcess extends SwingBenchTask {
         String q = "SELECT customer_id FROM `" + session.connectionConfig().bucket + "`.`"
                 + scope.name() + "`.`" + SoeSchema.CUSTOMERS + "` "
                 + "WHERE LOWER(cust_last_name) = LOWER($last) AND LOWER(cust_first_name) = LOWER($first) LIMIT 4";
-        List<JsonObject> rows = session.cluster().reactive().query(q, QueryOptions.queryOptions()
+        List<JsonObject> rows = session.cluster().reactive().query(q, CouchbaseSession.queryOptions()
                         .parameters(JsonObject.create().put("last", lastName).put("first", firstName)))
                 .flatMapMany(result -> result.rowsAsObject())
                 .collectList()
@@ -171,7 +170,7 @@ public abstract class OrderEntryProcess extends SwingBenchTask {
     protected void getAddressDetails(CouchbaseSession session, Scope scope, long custId) {
         String q = "SELECT META().id FROM `" + session.connectionConfig().bucket + "`.`"
                 + scope.name() + "`.`" + SoeSchema.ADDRESSES + "` WHERE customer_id = $cid LIMIT 4";
-        session.cluster().reactive().query(q, QueryOptions.queryOptions()
+        session.cluster().reactive().query(q, CouchbaseSession.queryOptions()
                         .parameters(JsonObject.create().put("cid", custId)))
                 .flatMapMany(r -> r.rowsAsObject())
                 .then()
@@ -181,7 +180,7 @@ public abstract class OrderEntryProcess extends SwingBenchTask {
     protected void getCardDetails(CouchbaseSession session, Scope scope, long custId) {
         String q = "SELECT META().id FROM `" + session.connectionConfig().bucket + "`.`"
                 + scope.name() + "`.`" + SoeSchema.CARD_DETAILS + "` WHERE customer_id = $cid LIMIT 4";
-        session.cluster().reactive().query(q, QueryOptions.queryOptions()
+        session.cluster().reactive().query(q, CouchbaseSession.queryOptions()
                         .parameters(JsonObject.create().put("cid", custId)))
                 .flatMapMany(r -> r.rowsAsObject())
                 .then()
@@ -191,7 +190,7 @@ public abstract class OrderEntryProcess extends SwingBenchTask {
     protected List<Long> getOrdersByCustomer(CouchbaseSession session, Scope scope, long custId) {
         String q = "SELECT order_id FROM `" + session.connectionConfig().bucket + "`.`"
                 + scope.name() + "`.`" + SoeSchema.ORDERS + "` WHERE customer_id = $cid LIMIT 4";
-        List<JsonObject> rows = session.cluster().reactive().query(q, QueryOptions.queryOptions()
+        List<JsonObject> rows = session.cluster().reactive().query(q, CouchbaseSession.queryOptions()
                         .parameters(JsonObject.create().put("cid", custId)))
                 .flatMapMany(r -> r.rowsAsObject())
                 .collectList()
@@ -226,7 +225,7 @@ public abstract class OrderEntryProcess extends SwingBenchTask {
                 + "JOIN `" + session.connectionConfig().bucket + "`.`" + scope.name() + "`.`"
                 + SoeSchema.INVENTORIES + "` i ON p.product_id = i.product_id "
                 + "WHERE p.category_id = $cat AND i.warehouse_id = $wh LIMIT 3";
-        List<JsonObject> rows = session.cluster().reactive().query(q, QueryOptions.queryOptions()
+        List<JsonObject> rows = session.cluster().reactive().query(q, CouchbaseSession.queryOptions()
                         .parameters(JsonObject.create().put("cat", catId).put("wh", warehouseId)))
                 .flatMapMany(r -> r.rowsAsObject())
                 .collectList()

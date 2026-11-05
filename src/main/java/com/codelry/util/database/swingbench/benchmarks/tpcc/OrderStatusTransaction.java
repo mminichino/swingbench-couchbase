@@ -6,8 +6,6 @@ import com.codelry.util.database.swingbench.framework.SwingBenchException;
 import com.codelry.util.database.swingbench.keys.DocumentKeys;
 import com.couchbase.client.java.Scope;
 import com.couchbase.client.java.json.JsonObject;
-import com.couchbase.client.java.query.QueryOptions;
-
 import java.util.List;
 import java.util.Map;
 
@@ -28,7 +26,7 @@ public class OrderStatusTransaction extends TPCTransaction {
             String last = randomLastName(RandomGenerator.randomInteger(0, 999));
             String q = "SELECT c_id FROM `" + session.connectionConfig().bucket + "`.`" + scope.name()
                     + "`.`" + TpccSchema.CUSTOMER + "` WHERE c_w_id=$w AND c_d_id=$d AND c_last=$last ORDER BY c_first";
-            List<JsonObject> rows = session.cluster().reactive().query(q, QueryOptions.queryOptions()
+            List<JsonObject> rows = session.cluster().reactive().query(q, CouchbaseSession.queryOptions()
                             .parameters(JsonObject.create().put("w", wId).put("d", dId).put("last", last)))
                     .flatMapMany(r -> r.rowsAsObject())
                     .collectList().block();
@@ -49,7 +47,7 @@ public class OrderStatusTransaction extends TPCTransaction {
         String oq = "SELECT o_id FROM `" + session.connectionConfig().bucket + "`.`" + scope.name()
                 + "`.`" + TpccSchema.ORDERS + "` WHERE o_w_id=$w AND o_d_id=$d AND o_c_id=$c "
                 + "ORDER BY o_id DESC LIMIT 1";
-        List<JsonObject> orders = session.cluster().reactive().query(oq, QueryOptions.queryOptions()
+        List<JsonObject> orders = session.cluster().reactive().query(oq, CouchbaseSession.queryOptions()
                         .parameters(JsonObject.create().put("w", wId).put("d", dId).put("c", cId)))
                 .flatMapMany(r -> r.rowsAsObject())
                 .collectList().block();
@@ -60,7 +58,7 @@ public class OrderStatusTransaction extends TPCTransaction {
         String lq = "SELECT ol_number, ol_i_id, ol_amount FROM `" + session.connectionConfig().bucket
                 + "`.`" + scope.name() + "`.`" + TpccSchema.ORDER_LINE
                 + "` WHERE ol_w_id=$w AND ol_d_id=$d AND ol_o_id=$o ORDER BY ol_number";
-        session.cluster().reactive().query(lq, QueryOptions.queryOptions()
+        session.cluster().reactive().query(lq, CouchbaseSession.queryOptions()
                         .parameters(JsonObject.create().put("w", wId).put("d", dId).put("o", oId)))
                 .flatMapMany(r -> r.rowsAsObject())
                 .then()

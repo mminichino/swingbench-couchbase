@@ -5,8 +5,6 @@ import com.codelry.util.database.swingbench.framework.RandomGenerator;
 import com.codelry.util.database.swingbench.framework.SwingBenchException;
 import com.couchbase.client.java.Scope;
 import com.couchbase.client.java.json.JsonObject;
-import com.couchbase.client.java.query.QueryOptions;
-
 import java.util.Map;
 
 public class SalesRepsOrdersQuery extends OrderEntryProcess {
@@ -27,7 +25,7 @@ public class SalesRepsOrdersQuery extends OrderEntryProcess {
                 + "ON o.customer_id = c.customer_id "
                 + "WHERE o.sales_rep_id = $sid "
                 + "ORDER BY o.order_total DESC LIMIT 10";
-        session.cluster().reactive().query(q, QueryOptions.queryOptions()
+        session.cluster().reactive().query(q, CouchbaseSession.queryOptions()
                         .parameters(JsonObject.create().put("sid", salesRepId)))
                 .flatMapMany(r -> r.rowsAsObject())
                 .take(1)

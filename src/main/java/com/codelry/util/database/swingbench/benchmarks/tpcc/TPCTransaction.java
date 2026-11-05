@@ -5,7 +5,6 @@ import com.codelry.util.database.swingbench.framework.SwingBenchException;
 import com.codelry.util.database.swingbench.framework.SwingBenchTask;
 import com.couchbase.client.java.Scope;
 import com.couchbase.client.java.json.JsonObject;
-import com.couchbase.client.java.query.QueryOptions;
 import com.couchbase.client.java.query.QueryScanConsistency;
 
 import java.util.Map;
@@ -42,7 +41,7 @@ public abstract class TPCTransaction extends SwingBenchTask {
                 Scope scope = tpccScope(params);
                 String q = "SELECT COUNT(1) AS c FROM `" + session.connectionConfig().bucket + "`.`"
                         + scope.name() + "`.`" + TpccSchema.WAREHOUSE + "`";
-                JsonObject row = session.cluster().query(q, QueryOptions.queryOptions()
+                JsonObject row = session.cluster().query(q, CouchbaseSession.queryOptions()
                                 .scanConsistency(QueryScanConsistency.REQUEST_PLUS))
                         .rowsAsObject().get(0);
                 Number c = row.getNumber("c");
@@ -50,7 +49,7 @@ public abstract class TPCTransaction extends SwingBenchTask {
 
                 String cq = "SELECT MAX(c_id) AS mx FROM `" + session.connectionConfig().bucket + "`.`"
                         + scope.name() + "`.`" + TpccSchema.CUSTOMER + "`";
-                JsonObject crow = session.cluster().query(cq, QueryOptions.queryOptions()
+                JsonObject crow = session.cluster().query(cq, CouchbaseSession.queryOptions()
                                 .scanConsistency(QueryScanConsistency.REQUEST_PLUS))
                         .rowsAsObject().get(0);
                 Number mx = crow.getNumber("mx");
@@ -58,7 +57,7 @@ public abstract class TPCTransaction extends SwingBenchTask {
 
                 String iq = "SELECT MAX(i_id) AS mx FROM `" + session.connectionConfig().bucket + "`.`"
                         + scope.name() + "`.`" + TpccSchema.ITEM + "`";
-                JsonObject irow = session.cluster().query(iq, QueryOptions.queryOptions()
+                JsonObject irow = session.cluster().query(iq, CouchbaseSession.queryOptions()
                                 .scanConsistency(QueryScanConsistency.REQUEST_PLUS))
                         .rowsAsObject().get(0);
                 Number imx = irow.getNumber("mx");

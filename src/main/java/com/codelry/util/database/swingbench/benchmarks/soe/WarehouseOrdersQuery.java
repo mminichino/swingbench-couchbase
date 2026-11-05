@@ -5,8 +5,6 @@ import com.codelry.util.database.swingbench.framework.RandomGenerator;
 import com.codelry.util.database.swingbench.framework.SwingBenchException;
 import com.couchbase.client.java.Scope;
 import com.couchbase.client.java.json.JsonObject;
-import com.couchbase.client.java.query.QueryOptions;
-
 import java.util.Map;
 
 public class WarehouseOrdersQuery extends OrderEntryProcess {
@@ -37,7 +35,7 @@ public class WarehouseOrdersQuery extends OrderEntryProcess {
                 + "SELECT NULL, NULL, SUM(order_total), COUNT(1) FROM `"
                 + bucket + "`.`" + scope.name() + "`.`" + SoeSchema.ORDERS
                 + "` WHERE warehouse_id = $wid";
-        session.cluster().reactive().query(q, QueryOptions.queryOptions()
+        session.cluster().reactive().query(q, CouchbaseSession.queryOptions()
                         .parameters(JsonObject.create().put("wid", warehouseId)))
                 .flatMapMany(r -> r.rowsAsObject())
                 .then()

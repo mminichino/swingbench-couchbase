@@ -20,6 +20,7 @@ import com.couchbase.client.java.manager.collection.CollectionSpec;
 import com.couchbase.client.java.manager.collection.ScopeSpec;
 import com.couchbase.client.java.kv.PersistTo;
 import com.couchbase.client.java.kv.ReplicateTo;
+import com.couchbase.client.java.query.QueryOptions;
 import com.couchbase.client.java.transactions.config.TransactionsConfig;
 
 import java.time.Duration;
@@ -37,6 +38,10 @@ public final class CouchbaseSession implements AutoCloseable {
      * The SDK default is 1s, which flags normal CREATE INDEX round-trips.
      */
     private static final Duration QUERY_TRACER_THRESHOLD = Duration.ofSeconds(30);
+    /** SDK 3 name for the KV socket count previously called kvEndpoints. */
+    private static final int KV_ENDPOINTS = 8;
+    /** Sent as the Query service max_parallelism. Zero leaves parallelism to the server. */
+    private static final int QUERY_MAX_PARALLELISM = 0;
     private final Cluster cluster;
     private final Bucket bucket;
     private final String defaultScope;
@@ -50,6 +55,11 @@ public final class CouchbaseSession implements AutoCloseable {
         this.connectionConfig = connectionConfig;
     }
 
+    /** Query options used by every SQL++ call this port issues. */
+    public static QueryOptions queryOptions() {
+        return QueryOptions.queryOptions().maxParallelism(QUERY_MAX_PARALLELISM);
+    }
+
     public static CouchbaseSession connect(WorkloadConfig.ConnectionConfig cfg) {
         ClusterEnvironment.Builder envBuilder = ClusterEnvironment.builder()
                 .timeoutConfig(t -> t
@@ -59,7 +69,8 @@ public final class CouchbaseSession implements AutoCloseable {
                 .transactionsConfig(TransactionsConfig.builder()
                         .timeout(Duration.ofSeconds(Math.max(15, cfg.queryTimeoutSeconds))))
                 .thresholdLoggingTracerConfig(ThresholdLoggingTracerConfig.builder()
-                        .queryThreshold(QUERY_TRACER_THRESHOLD));
+                        .queryThreshold(QUERY_TRACER_THRESHOLD))
+                .ioConfig(io -> io.numKvConnections(KV_ENDPOINTS));
 
         ClusterEnvironment env = envBuilder.build();
         ClusterOptions options = ClusterOptions
