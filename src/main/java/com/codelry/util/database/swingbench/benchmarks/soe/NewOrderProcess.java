@@ -34,11 +34,13 @@ public class NewOrderProcess extends OrderEntryProcess {
         getCardDetails(customer);
         thinkSleep(params);
 
-        List<ProductDetails> productOrders = List.of();
         int browses = RandomGenerator.randomInteger(1, MAX_BROWSE_CATEGORY);
+        List<Integer> categories = new ArrayList<>(browses);
         for (int i = 0; i < browses; i++) {
-            productOrders = getProductDetailsByCategory(scope,
-                    RandomGenerator.randomInteger(MIN_CATEGORY, MAX_CATEGORY));
+            categories.add(RandomGenerator.randomInteger(MIN_CATEGORY, MAX_CATEGORY));
+        }
+        List<ProductDetails> productOrders = browseCategories(scope, categories);
+        for (int i = 0; i < browses; i++) {
             thinkSleep(params);
         }
 

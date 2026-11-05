@@ -56,6 +56,7 @@ Requires JDK 21+.
 - **Sequences** → Couchbase counters / deterministic document keys (documented per workload).
 - **Indexes** → GSI (Query) and Analytics indexes as required; optimized for Couchbase, not 1:1 Oracle index clones.
 - **Wizards** → CLI scale/generation with Swingbench defaults where possible.
+- **SOE Order Products** reads its 1–24 category browses together. Each browse still takes at most three stocked products, and the last browse supplies the order.
 
 ## Documentation map
 

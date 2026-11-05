@@ -25,7 +25,7 @@ Aligned with Swingbench SOE client config:
 | Customer Registration | NCR | One customer document insert (address and card embedded) |
 | Update Customer Details | UCD | Name lookup, then KV+CAS on the customer document |
 | Browse Products | BP | KV get by product id |
-| Order Products | OP | Category KV read, then an SDK transaction for the order document and inventory |
+| Order Products | OP | 1–24 category browses issued together. Each browse reads at most three stocked products; the last browse supplies the order. Then an SDK transaction for the order document and inventory |
 | Process Orders | PO | KV+CAS on one open order in the loaded id range |
 | Browse Orders | BO | Orders-by-customer lookup, then KV+CAS on the order document |
 | Sales Rep Query | SQ | SQL++ (often disabled by default weight) |

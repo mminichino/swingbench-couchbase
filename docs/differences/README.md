@@ -23,7 +23,7 @@ Oracle Order Entry is a set of related tables. The hot path reads a customer wit
 | Sequences `CUSTOMER_SEQ`, `ADDRESS_SEQ`, `CARD_DETAILS_SEQ`, `ORDERS_SEQ` | 32 counter documents per sequence. Loaded ids stay `1..N`. Ids created during a run start at `N+1` and do not collide |
 | `LOGON_SEQ` | Loaded logons keep sequential ids. A logon written by a transaction uses `logon::{uuid}` |
 
-Registration writes one customer document. Update Customer Details appends an address on that document and moves `preferred_address`. Order Products inserts one order document and decrements inventory documents in one transaction. Process Orders advances one order whose status is still awaiting processing, chosen from the loaded id range. Browse Orders updates the embedded line and `order_total` on that order document.
+Registration writes one customer document. Update Customer Details appends an address on that document and moves `preferred_address`. Order Products browses 1–24 categories and issues those key-value reads together. Each browse reads the category document and at most three in-stock inventory documents. The last browse supplies the order lines. The transaction then inserts one order document and decrements those inventory documents. Process Orders advances one order whose status is still awaiting processing, chosen from the loaded id range. Browse Orders updates the embedded line and `order_total` on that order document.
 
 Name search uses stored lowercase fields `cust_first_name_lc` and `cust_last_name_lc`. There is no primary index. Secondary indexes cover customer name, orders by customer, and the sales-rep and warehouse queries.
 

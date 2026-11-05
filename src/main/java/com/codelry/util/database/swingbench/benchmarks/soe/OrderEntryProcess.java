@@ -14,18 +14,25 @@ import com.couchbase.client.java.json.JsonObject;
 import com.couchbase.client.java.kv.GetResult;
 import com.couchbase.client.java.kv.UpsertOptions;
 
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ThreadLocalRandom;
 
 public abstract class OrderEntryProcess extends SwingBenchTask {
     static final int MIN_CATEGORY = 1;
     static final int MAX_CATEGORY = 199;
     static final int MAX_BROWSE_CATEGORY = 24;
+    /** Products taken from one category browse. Matches Swingbench {@code rownum < 4}. */
+    static final int PRODUCTS_PER_BROWSE = 3;
     static final int MAX_CREDITLIMIT = 5000;
     static final int MIN_CREDITLIMIT = 100;
     static final int MIN_SALESID = 145;
@@ -208,18 +215,45 @@ public abstract class OrderEntryProcess extends SwingBenchTask {
         }
     }
 
-    protected List<ProductDetails> getProductDetailsByCategory(Scope scope, int catId) {
-        int warehouseId = RandomGenerator.randomInteger(MIN_WAREHOUSE_ID, MAX_WAREHOUSE_ID);
-        JsonObject category;
-        try {
-            category = scope.collection(SoeSchema.CATEGORIES)
-                    .get(DocumentKeys.category(catId)).contentAsObject();
-        } catch (DocumentNotFoundException e) {
+    /**
+     * Reads every planned category browse together. The last browse supplies the order lines.
+     * Each browse loads its category document, then up to {@link #PRODUCTS_PER_BROWSE} in-stock
+     * inventory documents. The next inventory window is issued only when the browse still needs products.
+     */
+    protected List<ProductDetails> browseCategories(Scope scope, List<Integer> categoryIds) {
+        if (categoryIds.isEmpty()) {
             return List.of();
         }
+        int supplying = categoryIds.size() - 1;
+        List<CategoryBrowse> browsed = Flux.range(0, categoryIds.size())
+                .flatMap(i -> browseOneCategory(scope, categoryIds.get(i))
+                        .map(products -> new CategoryBrowse(i, products)), categoryIds.size())
+                .collectList()
+                .block();
+        if (browsed == null) {
+            return List.of();
+        }
+        for (CategoryBrowse browse : browsed) {
+            if (browse.index == supplying) {
+                return browse.products;
+            }
+        }
+        return List.of();
+    }
+
+    private Mono<List<ProductDetails>> browseOneCategory(Scope scope, int catId) {
+        int warehouseId = RandomGenerator.randomInteger(MIN_WAREHOUSE_ID, MAX_WAREHOUSE_ID);
+        return scope.collection(SoeSchema.CATEGORIES).reactive()
+                .get(DocumentKeys.category(catId))
+                .map(GetResult::contentAsObject)
+                .flatMap(category -> probeStock(scope, category, warehouseId))
+                .onErrorResume(DocumentNotFoundException.class, e -> Mono.just(List.of()));
+    }
+
+    private Mono<List<ProductDetails>> probeStock(Scope scope, JsonObject category, int warehouseId) {
         JsonArray products = category.getArray("products");
         if (products == null || products.isEmpty()) {
-            return List.of();
+            return Mono.just(List.of());
         }
         List<Integer> ids = new ArrayList<>(products.size());
         Map<Integer, Double> prices = new HashMap<>();
@@ -233,22 +267,49 @@ public abstract class OrderEntryProcess extends SwingBenchTask {
             Number price = product.getNumber("list_price");
             prices.put(pid, price == null ? pid.doubleValue() : price.doubleValue());
         }
-        Collections.shuffle(ids);
-        List<ProductDetails> list = new ArrayList<>();
-        for (int pid : ids) {
-            if (list.size() == 3) {
-                break;
-            }
-            try {
-                JsonObject inv = scope.collection(SoeSchema.INVENTORIES)
-                        .get(DocumentKeys.inventory(pid, warehouseId)).contentAsObject();
-                Number qoh = inv.getNumber("quantity_on_hand");
-                list.add(new ProductDetails(pid, warehouseId, qoh == null ? 0 : qoh.intValue(), prices.get(pid)));
-            } catch (DocumentNotFoundException ignored) {
-                // This warehouse does not stock the product.
-            }
+        if (ids.isEmpty()) {
+            return Mono.just(List.of());
         }
-        return list;
+        Collections.shuffle(ids, ThreadLocalRandom.current());
+        return probeFrom(scope, ids, prices, warehouseId, 0, new ArrayList<>());
+    }
+
+    private Mono<List<ProductDetails>> probeFrom(Scope scope, List<Integer> ids, Map<Integer, Double> prices,
+                                                 int warehouseId, int cursor, List<ProductDetails> found) {
+        if (found.size() >= PRODUCTS_PER_BROWSE || cursor >= ids.size()) {
+            return Mono.just(List.copyOf(found));
+        }
+        int end = Math.min(cursor + PRODUCTS_PER_BROWSE, ids.size());
+        return Flux.range(cursor, end - cursor)
+                .flatMap(index -> {
+                    int pid = ids.get(index);
+                    return scope.collection(SoeSchema.INVENTORIES).reactive()
+                            .get(DocumentKeys.inventory(pid, warehouseId))
+                            .map(gr -> {
+                                Number qoh = gr.contentAsObject().getNumber("quantity_on_hand");
+                                return new StockHit(index, pid, qoh == null ? 0 : qoh.intValue());
+                            })
+                            .onErrorResume(DocumentNotFoundException.class, e -> Mono.empty());
+                }, PRODUCTS_PER_BROWSE)
+                .collectList()
+                .flatMap(hits -> {
+                    hits.sort(Comparator.comparingInt(StockHit::order));
+                    for (StockHit hit : hits) {
+                        if (found.size() >= PRODUCTS_PER_BROWSE) {
+                            break;
+                        }
+                        Double price = prices.get(hit.productId);
+                        found.add(new ProductDetails(hit.productId, warehouseId, hit.quantity,
+                                price == null ? hit.productId : price));
+                    }
+                    return probeFrom(scope, ids, prices, warehouseId, end, found);
+                });
+    }
+
+    private record CategoryBrowse(int index, List<ProductDetails> products) {
+    }
+
+    private record StockHit(int order, int productId, int quantity) {
     }
 
     public static final class ProductDetails {
