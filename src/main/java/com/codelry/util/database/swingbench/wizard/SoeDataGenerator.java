@@ -18,7 +18,8 @@ import java.util.List;
 import reactor.core.publisher.Flux;
 
 /**
- * Scale-based SOE data loader. Scale 1 ≈ small demo (~10k customers, 1k products, 100 warehouses).
+ * SOE 2.0 loader. Scale 1 uses the Swingbench {@code soe2.xml} cardinalities
+ * (about 16 million documents). Scaleable tables grow linearly with {@code -scale}.
  */
 public final class SoeDataGenerator {
     private final CouchbaseSession session;
@@ -33,35 +34,48 @@ public final class SoeDataGenerator {
         this.kv = new KvBatchUpserter(threads);
     }
 
-    public void run() throws Exception {
+    public void run(long connectionNanos) throws Exception {
+        long ddlStart = System.nanoTime();
         session.ensureScopeAndCollections(scopeName, SoeSchema.COLLECTIONS);
+        long collectionNanos = System.nanoTime() - ddlStart;
         Scope scope = session.scope(scopeName);
         Counters counters = new Counters(scope.collection(SoeSchema.COUNTERS));
 
-        int products = 1000;
-        int warehouses = Math.min(1000, 100 * scale);
-        int customers = 10_000 * scale;
-        int orders = (int) (customers * 1.2);
+        // soe2.xml: dimensions are fixed; customers, addresses, cards, orders, and logons scale.
+        int products = 1_000;
+        int warehouses = 1_000;
+        int customers = 1_000_000 * scale;
+        int addresses = 1_500_000 * scale;
+        int cards = 1_500_000 * scale;
+        int orders = 1_429_790 * scale;
+        int logons = 2_382_984 * scale;
 
-        System.out.printf("Generating SOE scale=%d products=%d warehouses=%d customers=%d orders=%d kvConcurrency=%d%n",
-                scale, products, warehouses, customers, orders, kv.concurrency());
+        System.out.printf("Generating SOE scale=%d products=%d warehouses=%d customers=%d addresses=%d cards=%d orders=%d logons=%d kvConcurrency=%d%n",
+                scale, products, warehouses, customers, addresses, cards, orders, logons, kv.concurrency());
 
+        long dataStart = System.nanoTime();
         loadProducts(scope, products);
         loadWarehouses(scope, warehouses);
         loadInventories(scope, products, warehouses);
         loadCustomers(scope, customers);
+        loadAddresses(scope, addresses, customers);
+        loadCards(scope, cards, customers);
         loadOrders(scope, customers, warehouses, products, orders);
-
+        loadLogons(scope, logons, customers);
         counters.ensure(Counters.CUSTOMER_SEQ, customers + 1);
-        counters.ensure(Counters.ADDRESS_SEQ, customers + 1);
-        counters.ensure(Counters.CARD_SEQ, customers + 1);
-        counters.ensure(Counters.ORDERS_SEQ, orders + 1);
-        counters.ensure(Counters.LOGON_SEQ, 1);
-
+        counters.ensure(Counters.ADDRESS_SEQ, addresses + 1L);
+        counters.ensure(Counters.CARD_SEQ, cards + 1L);
+        counters.ensure(Counters.ORDERS_SEQ, orders + 1L);
+        counters.ensure(Counters.LOGON_SEQ, logons + 1L);
         writeMetadata(scope, 1, customers, 1, orders);
-        System.out.println("Creating indexes...");
+        long dataNanos = System.nanoTime() - dataStart;
+
+        long indexStart = System.nanoTime();
         SoeIndexes.createAll(session, session.connectionConfig().bucket, scopeName);
-        System.out.println("SOE generation complete.");
+        long indexNanos = collectionNanos + (System.nanoTime() - indexStart);
+
+        SoeLoadReport.print(session, scopeName, connectionNanos, dataNanos, indexNanos,
+                kv.documentsUpserted(), kv.batchesCompleted());
     }
 
     private void loadProducts(Scope scope, int products) {
@@ -103,29 +117,27 @@ public final class SoeDataGenerator {
     }
 
     private void loadInventories(Scope scope, int products, int warehouses) {
+        // soe2.xml: 800–1000 inventory rows per warehouse (not a full product×warehouse cross product).
         Collection coll = scope.collection(SoeSchema.INVENTORIES);
-        kv.upsertFlux(Flux.range(1, products).concatMap(productId ->
-                Flux.range(1, warehouses).map(w -> {
-                    JsonObject inv = JsonObject.create()
-                            .put("product_id", productId)
-                            .put("warehouse_id", w)
-                            .put("quantity_on_hand", RandomGenerator.randomInteger(10, 1000));
-                    return KvBatchUpserter.doc(coll, DocumentKeys.inventory(productId, w), inv);
-                })));
+        kv.upsertFlux(Flux.range(1, warehouses).concatMap(w -> {
+            int rows = RandomGenerator.randomInteger(800, Math.min(1000, products));
+            return Flux.range(1, rows).map(productId -> {
+                JsonObject inv = JsonObject.create()
+                        .put("product_id", productId)
+                        .put("warehouse_id", w)
+                        .put("quantity_on_hand", RandomGenerator.randomInteger(10, 1000));
+                return KvBatchUpserter.doc(coll, DocumentKeys.inventory(productId, w), inv);
+            });
+        }));
     }
 
     private void loadCustomers(Scope scope, int customers) {
         List<String> firstNames = SeedData.loadLines("data/lowerfirstnames.txt");
         List<String> lastNames = SeedData.loadLines("data/lowerlastnames.txt");
-        List<String> towns = SeedData.loadLines("data/towns.txt");
-        List<String> counties = SeedData.loadLines("data/counties.txt");
-        List<String> countries = SeedData.loadLines("data/countries.txt");
 
         Collection custColl = scope.collection(SoeSchema.CUSTOMERS);
-        Collection addrColl = scope.collection(SoeSchema.ADDRESSES);
-        Collection cardColl = scope.collection(SoeSchema.CARD_DETAILS);
 
-        kv.upsertFlux(Flux.range(1, customers).concatMap(id -> {
+        kv.upsertFlux(Flux.range(1, customers).map(id -> {
             String first = RandomGenerator.pick(firstNames);
             String last = RandomGenerator.pick(lastNames);
             Instant now = Instant.now();
@@ -146,28 +158,57 @@ public final class SoeDataGenerator {
                     .put("partner_mailshot", "N")
                     .put("preferred_address", id)
                     .put("preferred_card", id);
+            return KvBatchUpserter.doc(custColl, DocumentKeys.customer(id), c);
+        }));
+    }
+
+    private void loadAddresses(Scope scope, int addresses, int customers) {
+        List<String> towns = SeedData.loadLines("data/towns.txt");
+        List<String> counties = SeedData.loadLines("data/counties.txt");
+        List<String> countries = SeedData.loadLines("data/countries.txt");
+        Collection addrColl = scope.collection(SoeSchema.ADDRESSES);
+        kv.upsertFlux(Flux.range(1, addresses).map(id -> {
+            long customerId = ((id - 1L) % customers) + 1;
             JsonObject a = JsonObject.create()
                     .put("address_id", id)
-                    .put("customer_id", id)
-                    .put("date_created", now.toString())
+                    .put("customer_id", customerId)
+                    .put("date_created", Instant.now().toString())
                     .put("house_no_or_name", String.valueOf(RandomGenerator.randomInteger(1, 200)))
                     .put("street_name", "Street Name")
                     .put("town", RandomGenerator.pick(towns))
                     .put("county", RandomGenerator.pick(counties))
                     .put("country", RandomGenerator.pick(countries))
                     .put("post_code", "Postcode");
+            return KvBatchUpserter.doc(addrColl, DocumentKeys.address(id), a);
+        }));
+    }
+
+    private void loadCards(Scope scope, int cards, int customers) {
+        Collection cardColl = scope.collection(SoeSchema.CARD_DETAILS);
+        kv.upsertFlux(Flux.range(1, cards).map(id -> {
+            long customerId = ((id - 1L) % customers) + 1;
+            Instant now = Instant.now();
             JsonObject card = JsonObject.create()
                     .put("card_id", id)
-                    .put("customer_id", id)
+                    .put("customer_id", customerId)
                     .put("card_type", "Visa (Debit)")
                     .put("card_number", RandomGenerator.randomLong(1_111_111_111L, 9_999_999_999L))
                     .put("expiry_date", now.plus(400, ChronoUnit.DAYS).toString())
                     .put("is_valid", "Y")
                     .put("security_code", RandomGenerator.randomInteger(1111, 9999));
-            return Flux.just(
-                    KvBatchUpserter.doc(custColl, DocumentKeys.customer(id), c),
-                    KvBatchUpserter.doc(addrColl, DocumentKeys.address(id), a),
-                    KvBatchUpserter.doc(cardColl, DocumentKeys.card(id), card));
+            return KvBatchUpserter.doc(cardColl, DocumentKeys.card(id), card);
+        }));
+    }
+
+    private void loadLogons(Scope scope, int logons, int customers) {
+        Collection logon = scope.collection(SoeSchema.LOGON);
+        kv.upsertFlux(Flux.range(1, logons).map(id -> {
+            long customerId = RandomGenerator.randomLong(1, customers);
+            JsonObject row = JsonObject.create()
+                    .put("logon_id", id)
+                    .put("customer_id", customerId)
+                    .put("logon_date", Instant.now().minus(RandomGenerator.randomInteger(0, 3650), ChronoUnit.DAYS).toString());
+            return KvBatchUpserter.doc(logon, DocumentKeys.logon(id), row);
         }));
     }
 
@@ -179,7 +220,7 @@ public final class SoeDataGenerator {
             long custId = RandomGenerator.randomLong(1, customers);
             int wh = RandomGenerator.randomInteger(1, warehouses);
             Instant now = Instant.now().minus(RandomGenerator.randomInteger(0, 30), ChronoUnit.DAYS);
-            int lines = RandomGenerator.randomInteger(1, 5);
+            int lines = RandomGenerator.randomInteger(1, 10);
             double total = 0;
             KvBatchUpserter.Doc[] docs = new KvBatchUpserter.Doc[lines + 1];
             for (int line = 0; line < lines; line++) {

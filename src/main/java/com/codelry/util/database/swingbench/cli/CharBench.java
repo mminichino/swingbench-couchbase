@@ -65,8 +65,6 @@ public final class CharBench implements Callable<Integer> {
             cfg.output.resultsFile = resultsFile;
         }
 
-        System.out.println("Swingbench-Couchbase charbench");
-        System.out.println("Benchmark: " + cfg.name);
         try (CouchbaseSession session = CliSupport.connect(cfg)) {
             new LoadRunner(cfg, session).run();
         }

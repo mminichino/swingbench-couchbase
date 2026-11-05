@@ -39,7 +39,31 @@ public final class TimeFormats {
         return hours + ":" + pad(minutes) + ":" + pad(seconds);
     }
 
+    /** Swingbench wizard style: {@code H:MM:SS.mmm}. */
+    public static String formatDurationMillis(long millis) {
+        long ms = Math.max(0, millis);
+        long hours = ms / 3_600_000L;
+        long minutes = (ms / 60_000L) % 60;
+        long seconds = (ms / 1_000L) % 60;
+        long fraction = ms % 1_000L;
+        return hours + ":" + pad(minutes) + ":" + pad(seconds) + "." + pad3(fraction);
+    }
+
+    public static String formatCount(long value) {
+        return String.format(java.util.Locale.US, "%,d", value);
+    }
+
     private static String pad(long v) {
         return v < 10 ? "0" + v : Long.toString(v);
+    }
+
+    private static String pad3(long v) {
+        if (v < 10) {
+            return "00" + v;
+        }
+        if (v < 100) {
+            return "0" + v;
+        }
+        return Long.toString(v);
     }
 }

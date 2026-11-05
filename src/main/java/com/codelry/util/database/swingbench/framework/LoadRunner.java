@@ -8,6 +8,8 @@ import com.fasterxml.jackson.databind.SerializationFeature;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -15,9 +17,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 public final class LoadRunner {
@@ -56,10 +60,25 @@ public final class LoadRunner {
 
         Instant startedAt = Instant.now();
         long wallStart = System.currentTimeMillis();
+        AtomicInteger activeUsers = new AtomicInteger();
+        RollingMinute rolling = new RollingMinute();
+        Path resultsPath = Path.of(config.output.resultsFile).toAbsolutePath();
+
+        ConsoleStyle.println("Results will be written to " + resultsPath);
+        ConsoleStyle.println("");
+        printStatsHeader();
+        printStatsLine(0, users, 0, 0, 0);
+
+        ScheduledExecutorService ticker = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "charbench-stats");
+            t.setDaemon(true);
+            return t;
+        });
+        ticker.scheduleAtFixedRate(() -> printSample(activeUsers.get(), users, rolling), 1, 1, TimeUnit.SECONDS);
 
         ExecutorService pool = Executors.newFixedThreadPool(users);
         for (int i = 0; i < users; i++) {
-            pool.submit(() -> workerLoop(tasks, totalWeight));
+            pool.submit(() -> workerLoop(tasks, totalWeight, activeUsers));
         }
 
         if (runMillis > 0) {
@@ -88,13 +107,49 @@ public final class LoadRunner {
 
         pool.shutdown();
         pool.awaitTermination(5, TimeUnit.MINUTES);
+        ticker.shutdown();
+        ticker.awaitTermination(2, TimeUnit.SECONDS);
 
         long elapsed = System.currentTimeMillis() - wallStart;
         writeResults(startedAt, elapsed);
-        printSummary(elapsed);
+        printSample(0, users, rolling);
+        ConsoleStyle.println(ConsoleStyle.boldGreen("Completed Run."));
     }
 
-    private void workerLoop(List<WeightedTask> tasks, int totalWeight) {
+    private void printSample(int active, int users, RollingMinute rolling) {
+        long epochSecond = System.currentTimeMillis() / 1000L;
+        long tpm = rolling.sample(epochSecond, metrics.completed());
+        printStatsLine(active, users, tpm, rolling.lastDelta(), metrics.failed());
+    }
+
+    private static void printStatsHeader() {
+        ConsoleStyle.println(ConsoleStyle.bold(String.format("%-8s  %-10s  %-8s  %-8s  %-8s",
+                "Time", "Users", "TPM", "TPS", "Errors")));
+    }
+
+    private static void printStatsLine(int active, int users, long tpm, long tps, long errors) {
+        String time = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss"));
+        String usersCol = String.format("%-10s", "[" + active + "/" + users + "]");
+        String tpmCol = String.format("%-8d", tpm);
+        String tpsCol = String.format("%-8d", tps);
+        String errCol = String.format("%-8d", errors);
+        ConsoleStyle.println(time + "  "
+                + ConsoleStyle.cyan(usersCol) + "  "
+                + tpmCol + "  "
+                + ConsoleStyle.green(tpsCol) + "  "
+                + (errors > 0 ? ConsoleStyle.red(errCol) : ConsoleStyle.green(errCol)));
+    }
+
+    private void workerLoop(List<WeightedTask> tasks, int totalWeight, AtomicInteger activeUsers) {
+        activeUsers.incrementAndGet();
+        try {
+            workerBody(tasks, totalWeight);
+        } finally {
+            activeUsers.decrementAndGet();
+        }
+    }
+
+    private void workerBody(List<WeightedTask> tasks, int totalWeight) {
         Map<String, Object> base = new HashMap<>();
         base.put(SwingBenchTask.SESSION, session);
         if (config.connection.scope != null) {
@@ -188,15 +243,7 @@ public final class LoadRunner {
         root.put("results", results);
         Path out = Path.of(config.output.resultsFile);
         Files.writeString(out, mapper.writeValueAsString(root));
-        System.out.println("Saved results to " + out.toAbsolutePath());
-    }
-
-    private void printSummary(long elapsedMs) {
-        System.out.printf("Completed=%d Failed=%d AvgTPS=%.2f Elapsed=%s%n",
-                metrics.completed(),
-                metrics.failed(),
-                metrics.averageTps(elapsedMs * 1_000_000L),
-                TimeFormats.formatDuration(elapsedMs));
+        ConsoleStyle.println("Saved results to " + out.toAbsolutePath());
     }
 
     private record WeightedTask(SwingBenchTask task, int weight) {

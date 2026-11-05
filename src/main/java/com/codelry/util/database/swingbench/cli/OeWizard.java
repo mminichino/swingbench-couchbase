@@ -28,7 +28,7 @@ public final class OeWizard implements Callable<Integer> {
     @Option(names = {"--scope"}, defaultValue = SoeSchema.SCOPE)
     String scope;
 
-    @Option(names = {"-scale", "--scale"}, defaultValue = "1", description = "Scale factor (customers ~= 10000 * scale)")
+    @Option(names = {"-scale", "--scale"}, defaultValue = "1", description = "Scale factor (SOE 2.0: 1,000,000 customers at scale 1)")
     int scale;
 
     @Option(names = {"-tc", "--threads"}, defaultValue = "4")
@@ -55,8 +55,10 @@ public final class OeWizard implements Callable<Integer> {
         cfg.connection.createBucketIfMissing = createBucket;
         cfg.connection.storageBackend = storageBackend;
 
+        long connectStart = System.nanoTime();
         try (CouchbaseSession session = CouchbaseSession.connect(cfg.connection)) {
-            new SoeDataGenerator(session, scope, scale, threads).run();
+            long connectionNanos = System.nanoTime() - connectStart;
+            new SoeDataGenerator(session, scope, scale, threads).run(connectionNanos);
         }
         return 0;
     }
